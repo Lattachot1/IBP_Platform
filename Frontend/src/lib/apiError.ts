@@ -43,8 +43,9 @@ export function formatApiDetail(body: unknown, status: number): string {
   return `Backend responded HTTP ${status}`;
 }
 
-/** Parsed JSON of a 2xx response; throws ApiError for anything else. */
+/** Parsed JSON of a 2xx response (nothing for 204 No Content); throws ApiError for anything else. */
 export async function readJson<T>(res: Response): Promise<T> {
+  if (res.status === 204) return undefined as T;
   if (res.ok) return (await res.json()) as T;
   let body: unknown = null;
   try {

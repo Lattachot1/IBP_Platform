@@ -40,8 +40,8 @@ describe('CsvImportPanel', () => {
 
     fetchMock.mockResolvedValueOnce(json({ ...base, dry_run: true, inserted: 120, updated: 46 }));
     fireEvent.click(screen.getByRole('button', { name: 'Check file' }));
-    await screen.findByText(/File is valid/);
-    expect(screen.getByText(/120 new · 46 updated/)).toBeTruthy();
+    await screen.findByText(/The file is valid/);
+    expect(screen.getByText(/120 new, 46 updated/)).toBeTruthy();
     expect(String(fetchMock.mock.calls[0][0])).toContain('/api/v1/imports/sales-orders?dry_run=true');
     expect(importButton().disabled).toBe(false);
 

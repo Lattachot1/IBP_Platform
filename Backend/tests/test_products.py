@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 import database
 import main
 from optimization.engine import plant_groups
-from planning_data import products, seed
+from planning_data import plans, products, seed
 
 client = TestClient(main.app)
 
@@ -179,6 +179,15 @@ def test_catalog_follows_plant_config_with_active_products():
     assert set(first["products"][0]) == {"material_no", "description", "min_stock_tons"}
 
 
+def test_catalog_carries_the_rules_a_plan_is_edited_by():
+    body = client.get("/api/v1/optimize/catalog").json()
+    rules, groups = body["rules"], {g["id"] for g in body["groups"]}
+    assert set(rules["min_run_days"]) == set(rules["daily_tons"]) == groups
+    assert ["BR150", "VCR412"] in rules["transitions"] and ["BR150", "VCR617"] not in rules["transitions"]
+    assert rules["vcr_grades"] == ["VCR412", "VCR617"]
+    assert rules["cleaning_days"] > 0 and rules["max_age_days"] > rules["vcr_min_days"] > 0
+
+
 def test_catalog_reports_products_of_a_removed_group(memory_products):
     memory_products._rows["990777"] = products.Product(
         material_no="990777", description="old grade", group_code="BR777",
@@ -305,7 +314,7 @@ def _table_columns(table):
 
 
 def test_every_planning_table_is_created_idempotently():
-    for table in ("Products", "StockSnapshots", "QcLots", "SalesOrders", "DemandForecasts"):
+    for table in ("Products", "StockSnapshots", "QcLots", "SalesOrders", "DemandForecasts", "ProductionPlans"):
         assert "IF OBJECT_ID(N'dbo.%s', N'U') IS NULL" % table in PLANNING_SQL
         assert _table_columns(table)
 
@@ -313,6 +322,7 @@ def test_every_planning_table_is_created_idempotently():
 def test_store_columns_match_the_products_table():
     assert _table_columns("Products") == products.COLUMNS
     assert set(products.EDITABLE.values()) <= set(products.COLUMNS)
+    assert _table_columns("ProductionPlans") == plans.COLUMNS
 
 
 def test_db_init_runs_the_planning_schema():

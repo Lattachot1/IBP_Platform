@@ -9,7 +9,7 @@ Unified backend: this single service carries the constraint/simulation
 engine (simulation.py), the scenario audit trail (MS SQL; in-memory when
 no database is configured), the in-process forecasting engine and the
 production optimizer. This module only builds the app; the endpoints live
-in api/ (health, scenarios, forecast, optimize).
+in api/.
 """
 
 import logging
@@ -22,7 +22,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import database
-from api import forecast, health, optimize, planning, products, scenarios
+from api import client_files, forecast, health, optimize, planning, plans, prices, products, scenarios
+from forecasting import market
 
 logging.basicConfig(
     level=logging.INFO,
@@ -81,14 +82,18 @@ def on_startup() -> None:
     database.connect_database()
 
     forecast.train_at_startup()
+    market.refresh()
 
 
 app.include_router(health.router)
 app.include_router(scenarios.router)
 app.include_router(forecast.router)
 app.include_router(optimize.router)
+app.include_router(plans.router)
+app.include_router(prices.router)
 app.include_router(products.router)
 app.include_router(planning.router)
+app.include_router(client_files.router)
 
 
 if __name__ == "__main__":

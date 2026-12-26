@@ -14,8 +14,8 @@ from fastapi.testclient import TestClient
 
 import database
 import main
-from optimization import engine, planning
-from optimization.schemas import OptimizeRequest
+from optimization import engine, manual, planning
+from optimization.schemas import EvaluateRequest, OptimizeRequest
 from planning_data import products, store
 from planning_data.records import Forecast, QcLot, SalesOrder, StockAdjustment, StockRow, StockSnapshot
 
@@ -39,9 +39,9 @@ def snapshot(day, **stock):
     return StockSnapshot(snapshot_date=day, rows=[StockRow(material_no=m, on_hand_tons=t) for m, t in stock.items()])
 
 
-def build(products_=(), snap=None, lots=(), orders=(), forecasts=(), horizon=28, qc_days=5):
+def build(products_=(), snap=None, lots=(), orders=(), forecasts=(), horizon=28, qc_days=5, targets=None):
     return planning.build_inputs(GROUPS, list(products_), snap or StockSnapshot(), list(lots), list(orders),
-                                 list(forecasts), START, horizon, qc_days)
+                                 list(forecasts), START, horizon, qc_days, targets)
 
 
 # ----------------------------------------------------------------------------
@@ -166,6 +166,38 @@ def test_forecast_split_uses_each_months_orders_including_lookahead():
     assert b.lookahead == pytest.approx(180 * 110 / 140)
 
 
+def test_orders_of_the_month_after_the_horizon_are_worth_building_for():
+    orders = [order("1", "A", 100, date(2026, 11, 20)),
+              order("2", "A", 60, date(2026, 12, 2), shipped=10),       # only November output clears QC in time
+              order("3", "A", 40, date(2026, 12, 20), status="cancelled"),
+              order("4", "A", 90, date(2027, 1, 4))]
+    forecasts = [Forecast(group_code="BR150", forecast_month=date(2026, 12, 1), source="engine", tons=200)]
+    inputs = build([product("A")], snapshot(START), orders=orders, forecasts=forecasts, horizon=22)     # 9..30 Nov
+    assert inputs.products[0].lookahead == 50 + (200 - 60)
+    # the rest of a month that the plan does not finish counts too
+    assert build([product("A")], snapshot(START), orders=orders, horizon=23).products[0].demand == {11: 100}
+    assert build([product("A")], snapshot(START), orders=orders, horizon=23).products[0].lookahead == 50
+
+
+def test_with_product_targets_the_forecast_only_says_where_spare_output_goes():
+    orders = [order("1", "A", 30, date(2026, 11, 20)), order("2", "B", 10, date(2026, 11, 20))]
+    forecasts = [Forecast(group_code="BR150", forecast_month=date(2026, 11, 1), source="engine", tons=140),
+                 Forecast(group_code="BR150", forecast_month=date(2026, 12, 1), source="engine", tons=200)]
+
+    def plan(targets, horizon=22):
+        inputs = build([product("A"), product("B")], snapshot(START), orders=orders, forecasts=forecasts,
+                       horizon=horizon, targets=targets)
+        return [(p.expected, p.lookahead) for p in inputs.products]
+
+    # orders only: nothing above them is required, all of the forecast is worth building for
+    assert plan({}) == [({}, 300 * 0.75), ({}, 300 * 0.25)]
+    # the page added the forecast of November: only December is left to look ahead to
+    november = date(2026, 11, 1)
+    assert plan({november: {"A": 105, "B": 35}}) == [({21: 75}, 200 * 0.75), ({21: 25}, 200 * 0.25)]
+    # a part of it typed by hand: the rest stays worth building for
+    assert plan({november: {"A": 70}}) == [({21: 40}, 260 * 0.75), ({}, 260 * 0.25)]
+
+
 def test_input_warnings():
     inputs = build([product("A"), product("OLD", "BR777"), product("GONE", active=False)],
                    snapshot(date(2026, 10, 20), A=1),
@@ -180,6 +212,13 @@ def test_input_warnings():
 def test_fifo_ready_days():
     supply = [(0, 100.0), (6, 50.0), (9, 200.0)]
     assert planning._fifo_ready([60, 40, 30, 100, 500], supply) == [0, 0, 6, 9, None]
+
+
+def test_a_shortage_below_the_planners_rounding_is_covered():
+    # 78.4 t ordered, 78 whole tons made: the planner sees no shortage, so neither does the order
+    assert planning._fifo_ready([50.2, 28.2], [(0, 50), (6, 28)]) == [0, 6]
+    assert planning._fifo_ready([50.2, 28.4], [(0, 50), (6, 28)]) == [0, None]
+    assert planning._fifo_ready([0.3], []) == [0]
 
 
 # ----------------------------------------------------------------------------
@@ -213,6 +252,21 @@ def test_output_is_split_over_products_and_orders_are_served(monkeypatch):
     assert sum(a["produced"][:4]) >= 400            # produced by 12 Nov, in stock after 5 days of QC
 
 
+def test_a_late_order_is_not_counted_as_missing_forecast(monkeypatch):
+    # Only BR150L runs. At the end of November 430 t of BR150 are missing: 400 t are an order
+    # that is late, and only the other 30 t are forecast that was not made.
+    inputs = build([product("A"), product("L", "BR150L")], snapshot(START, A=0, L=0), horizon=22,
+                   orders=[order("1", "A", 400, date(2026, 11, 13))],
+                   forecasts=[Forecast(group_code="BR150", forecast_month=date(2026, 11, 1), source="engine", tons=430)])
+    monkeypatch.setattr(planning, "load_inputs", lambda *args, **kwargs: inputs)
+    request = EvaluateRequest(start_date=START.isoformat(), horizon_days=22, use_planning_data=True,
+                              initial={"grade": "BR150L", "remain_days": 0}, campaigns=[{"grade": "BR150L", "days": 22}])
+    section = manual.evaluate(request.model_dump())["planning"]
+    assert section["orders"][0]["status"] == "not_covered"
+    assert [row["short_tons"] for row in section["forecast"]] == [30.0]
+    assert section["kpis"]["forecast_short_tons"] == 30.0
+
+
 def test_orders_come_before_the_forecast(monkeypatch):
     # Days 0-1 must stay BR150 (initial state). Order 1 needs 460 t ready by
     # 16 Nov (day 7 = qc_days after day 2), so days 0-2 of production must
@@ -226,6 +280,17 @@ def test_orders_come_before_the_forecast(monkeypatch):
     assert _orders(res)["1"]["status"] == "on_time"
     a = next(p for p in res["planning"]["products"] if p["material_no"] == "A")
     assert sum(a["produced"][:3]) >= 460
+
+
+def test_spare_output_goes_to_the_expected_demand(monkeypatch):
+    # A plan from the page: product targets, none above the orders. Everything
+    # after the first days is spare, and only BR150L is expected next month.
+    forecasts = [Forecast(group_code="BR150L", forecast_month=date(2026, 12, 1), source="engine", tons=3000)]
+    inputs = build([product("A"), product("L", "BR150L"), product("G", "BR360B")], snapshot(START),
+                   forecasts=forecasts, horizon=22, targets={})
+    res = solve_with(monkeypatch, inputs, horizon_days=22, monthly_product_demand={})
+    made = {p["material_no"]: sum(p["produced"]) for p in res["planning"]["products"]}
+    assert made["L"] > 3 * (made["A"] + made["G"])
 
 
 def test_unavoidable_lateness_is_reported(monkeypatch):
@@ -252,8 +317,7 @@ def test_attach_free_counts_ready_output_against_below_min():
     # constraint `below >= gap - sum(ready) - late`, i.e. solve == evaluate.
     inputs = build([product("A", minimum=100)], snapshot(START, A=0),
                    orders=[order("1", "A", 50, date(2026, 11, 10))], horizon=14)
-    prod = [{0: 100 if d == 0 else 0} for d in range(14)]   # grade-index keyed, every day
-    pm = planning.attach_free(inputs, prod, ["BR150"], {"BR150": 500})
+    pm = planning.attach_free(inputs, {"A": [100] + [0] * 13})
     below_by_day = dict(pm.products[0].below_min)
     assert below_by_day[1] == 100                   # nothing out of QC yet
     assert below_by_day[5] == 50 and below_by_day[6] == 50

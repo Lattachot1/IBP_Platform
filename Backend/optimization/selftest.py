@@ -12,6 +12,7 @@ cleaning windows, reactor ages (60 / <50 at VCR end / <=15 at VCR start),
 and fulfillment figures.
 """
 
+import os
 import sys
 from datetime import datetime
 
@@ -247,6 +248,7 @@ for _kwargs in SCENARIOS.values():
 
 
 if __name__ == "__main__":
+    os.environ["IBP_SAMPLE_DATA"] = "1"      # S5 is about the mock set, also where the client's files exist
     print("Running engine self-test...")
 
     results = {label: scenario(label, **kwargs) for label, kwargs in SCENARIOS.items()}

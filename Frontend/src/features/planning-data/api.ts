@@ -7,6 +7,8 @@ import { getJson, patchJson, postJson, postRaw, putJson } from '@/lib/apiClient'
 import { ApiError } from '@/lib/apiError';
 
 import type {
+  ClientFiles,
+  ClientFilesImport,
   EngineForecastReport,
   Forecast,
   ImportKind,
@@ -87,6 +89,13 @@ export const getSalesOrders = () => getJson<SalesOrder[]>('/api/v1/sales-orders'
 export const updateSalesOrder = (orderNo: string, itemNo: number, change: SalesOrderChange) =>
   patchJson<SalesOrder>(`/api/v1/sales-orders/${encodeURIComponent(orderNo)}/${itemNo}`, change);
 export const getForecasts = () => getJson<Forecast[]>('/api/v1/forecasts');
+
+/** The client's workbooks in DemandModel/ (the first read takes a few seconds). */
+export const getClientFiles = () => getJson<ClientFiles>('/api/v1/client-files', { timeoutMs: IMPORT_TIMEOUT_MS });
+
+/** Bring the planning data in line with those workbooks; dryRun only counts the changes. */
+export const importClientFiles = (dryRun: boolean) =>
+  postJson<ClientFilesImport>(`/api/v1/client-files/import?dry_run=${dryRun}`, {}, { timeoutMs: IMPORT_TIMEOUT_MS });
 
 /** Write the forecast engine's monthly forecast per group as 'engine' rows. */
 export const publishEngineForecast = () =>

@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { BASE_FORM, buildRequest } from '../planForm';
-import { GRADES } from '../samplePlan';
-import type { OptimizeResult } from '../types';
-import type { OptimizePlan } from '../useOptimizePlan';
-import { makeScenarioDemand, usePlanningDemand } from '../usePlanningDemand';
+import { BASE_FORM, buildRequest, type PlanForm } from '../planForm';
+import { GRADES } from '../grades';
+import { usePlanningDemand, type PlanningDemand } from '../usePlanningDemand';
 import { DemandInputs } from './DemandInputs';
-import { FulfillmentPanel } from './FulfillmentPanel';
 
 afterEach(() => {
   cleanup();
@@ -26,29 +23,16 @@ const rows = [
     { month: '2026-12-01', tons: 521.92, ordered_tons: 440, group_ordered_tons: 1240, forecast_share: 0.4 },
   ] },
 ];
-let latest: OptimizePlan;
+let latest: { form: PlanForm; demand: PlanningDemand };
 
 function Harness() {
   const [form, setForm] = useState({ ...BASE_FORM, startDate: '2026-11-09', months: 2 });
   const demand = usePlanningDemand(form, setForm);
-  latest = { form, grades: GRADES, solving: false, demand } as OptimizePlan;
-  return <DemandInputs plan={latest} />;
+  latest = { form, demand };
+  return <DemandInputs form={form} demand={demand} grades={GRADES} />;
 }
 
 describe('Monthly demand inputs', () => {
-  it('uses the weight of each month when converting demo demand to products', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(rows))));
-    const form = { ...BASE_FORM, startDate: '2026-11-09', months: 2 };
-    const next = await makeScenarioDemand({
-      form,
-      gradeDemand: { '2026-11-01': { BR150: '2080' }, '2026-12-01': { BR150: '1340' } },
-    });
-    expect(buildRequest(next).monthly_product_demand).toEqual({
-      '2026-11-01': { '990101': 1300, '990102': 780 },
-      '2026-12-01': { '990101': 860, '990102': 480 },
-    });
-  });
-
   it('starts with actual orders and loads forecast totals at or above the floor', async () => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(rows)));
     vi.stubGlobal('fetch', fetchMock);
@@ -59,43 +43,62 @@ describe('Monthly demand inputs', () => {
     await waitFor(() => expect(november.value).toBe('1200'));
     expect(december.value).toBe('800');
     expect(buildRequest(latest.form).monthly_product_demand).toEqual({});
-    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getByText(/the actual orders only/).textContent).toBe('3,160 t in 2 months: the actual orders only, shipped ones included.');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Load from Planning Data' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Orders and forecast' }));
     await waitFor(() => expect(december.value).toBe('922.88'));
     expect(november.value).toBe('1200');
+    expect(screen.getByText(/of forecast above them/).textContent).toBe('3,365 t in 2 months: 3,160 t of orders, shipped ones included, and 205 t of forecast above them.');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toContain('/api/v1/product-demand-grid?start_month=2026-11&months=2');
 
     fireEvent.change(december, { target: { value: '900' } });
     expect(latest.demand.invalid).toBe(false);
-    expect(buildRequest(latest.form).monthly_product_demand['2026-12-01']).toEqual({ '990101': 900, '990102': 521.92 });
+    expect(buildRequest(latest.form).monthly_product_demand?.['2026-12-01']).toEqual({ '990101': 900, '990102': 521.92 });
     fireEvent.change(december, { target: { value: '799' } });
     expect(latest.demand.invalid).toBe(true);
     expect(december.getAttribute('aria-invalid')).toBe('true');
     fireEvent.change(december, { target: { value: '' } });
     expect(latest.demand.invalid).toBe(false);
-    expect(buildRequest(latest.form).monthly_product_demand['2026-12-01']).toEqual({ '990102': 521.92 });
+    expect(buildRequest(latest.form).monthly_product_demand?.['2026-12-01']).toEqual({ '990102': 521.92 });
     expect(fetchMock.mock.calls.every((call) => call[1]?.method === 'GET')).toBe(true);
-  });
-});
 
-describe('FulfillmentPanel with product demand', () => {
-  it('nests the product rows under their group', () => {
-    const view = {
-      fulfillment: [{ grade: 'BR150', disp: 'BR150', slot: 1, produced: 1145, demand: 1200, shortage: 55 }],
-      product_fulfillment: [
-        { material_no: '990101', description: 'UBEPOL BR150 MOCK-A', group: 'BR150', demand: 900, produced: 861, shortage: 39 },
-        { material_no: '990102', description: 'UBEPOL BR150 MOCK-B', group: 'BR150', demand: 300, produced: 284, shortage: 16 },
-      ],
-    } as unknown as OptimizeResult;
-    render(<FulfillmentPanel view={view} />);
-    const rows = Array.from(document.querySelectorAll('.opt-frow')).map((r) => r.textContent);
-    expect(rows).toEqual([
-      'BR1501,145 / 1,200 t · short 55',
-      'UBEPOL BR150 MOCK-A861 / 900 t · short 39',
-      'UBEPOL BR150 MOCK-B284 / 300 t · short 16',
-    ]);
-    expect(screen.getByText(/shared over its products in proportion/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Orders only' }));
+    expect(december.value).toBe('800');
+    expect(buildRequest(latest.form).monthly_product_demand).toEqual({});
+    expect(screen.getByText(/the actual orders only/)).toBeTruthy();
+  });
+
+  it('gives a month that comes into the plan its forecast too, once the forecast was added', async () => {
+    const months = (url: string) => Number(new URL(url).searchParams.get('months'));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      rows.map((row) => ({ ...row, months: row.months.slice(0, months(url)) })),
+    ))));
+    let setMonths: (count: number) => void = () => undefined;
+    function Growing() {
+      const [form, setForm] = useState({ ...BASE_FORM, startDate: '2026-11-09', months: 1 });
+      setMonths = (count) => setForm((previous) => ({ ...previous, months: count }));
+      const demand = usePlanningDemand(form, setForm);
+      latest = { form, demand };
+      return <DemandInputs form={form} demand={demand} grades={GRADES} />;
+    }
+    render(<Growing />);
+    await waitFor(() => expect(latest.demand.loading).toBe(false));
+
+    // orders only: a new month brings its orders, no forecast
+    act(() => setMonths(2));
+    await waitFor(() => expect(latest.demand.products[0]?.months).toHaveLength(2));
+    expect(buildRequest(latest.form).monthly_product_demand).toEqual({});
+
+    act(() => setMonths(1));
+    await waitFor(() => expect(latest.demand.products[0]?.months).toHaveLength(1));
+    fireEvent.click(screen.getByRole('radio', { name: 'Orders and forecast' }));
+    await waitFor(() => expect(latest.form.withForecast).toBe(true));
+    act(() => latest.demand.update('2026-11-01', '990101', '1300'));     // typed by hand: stays
+    act(() => setMonths(2));
+    await waitFor(() => expect(buildRequest(latest.form).monthly_product_demand).toEqual({
+      '2026-11-01': { '990101': 1300 },
+      '2026-12-01': { '990101': 922.88, '990102': 521.92 },
+    }));
   });
 });

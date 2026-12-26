@@ -17,6 +17,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
+import database
 from planning_data import engine_forecast, sale_forecast
 from planning_data.sql import StoreUnavailable, WriteRejected
 
@@ -29,7 +30,7 @@ forecast_engine: Optional[dict] = None
 # Background training state: idle | training | failed (engine None + failed = why)
 _training = {"state": "idle", "started_at": None, "error": None}
 # Bump after any change to the training pipeline so old caches are dropped
-CACHE_VERSION = 5
+CACHE_VERSION = 6
 
 
 def _cache_path() -> Path:
@@ -109,6 +110,8 @@ def train_at_startup(background: bool = True) -> None:
     if cached is not None:
         forecast_engine = cached
         _log_champions(cached, "loaded from cache")
+        if not database.is_configured():
+            engine_forecast.publish_after_training(cached)    # memory starts empty on every restart
         return
     if os.getenv("IBP_SKIP_TRAIN", "").strip().lower() in {"1", "true", "yes"}:
         log.info("[Forecast] IBP_SKIP_TRAIN set - forecast stays unavailable until POST /api/v1/retrain")

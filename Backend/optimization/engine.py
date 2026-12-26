@@ -28,13 +28,14 @@ sample plan so the rest of the platform keeps working.
 import os
 import time
 from datetime import date, datetime, timedelta
+from typing import List, NamedTuple
 
 try:
     import yaml
 except ImportError:  # pyyaml missing → the sample fallback keeps the API alive
     yaml = None
 
-from optimization import planning, product_split
+from optimization import allocation, changes, planning, product_split
 from optimization.reactor import boundary_checks
 from optimization.schemas import MAX_HORIZON_DAYS
 from optimization.sample_plan import (
@@ -62,6 +63,9 @@ OBJ_CHANGEOVER_PENALTY = {
     "minimize_changeover": 400,
 }
 
+# Part of the time limit in which a schedule to start from is worked out in full.
+START_SHARE = 0.2
+
 
 def _load_config() -> dict:
     if yaml is None:
@@ -85,6 +89,58 @@ def _fmt_day(d: date) -> str:
     return "%d %s" % (d.day, d.strftime("%b"))
 
 
+# What the solver and the evaluator both say about the plant rules.
+WORKING_DAYS = "Every grade change falls on a working day"
+NO_VCR = "No VCR campaign in this plan"
+
+
+def _count(n: int, noun: str) -> str:
+    return "%d %s%s" % (n, noun, "" if n == 1 else "s")
+
+
+def changes_text(labels: List[str]) -> str:
+    return "%s, all allowed: %s" % (_count(len(labels), "grade change"), ", ".join(labels)) if labels else "No grade change in this plan"
+
+
+def campaigns_text(campaigns) -> str:
+    """(grade, days, shortest run) per campaign."""
+    return "Campaign lengths, with the shortest run allowed: " + ", ".join(
+        "%s %d d (%d)" % (_display(g), days, shortest) for g, days, shortest in campaigns)
+
+
+def vcr_text(days: int, campaigns: int, shortest: int, rx34_ages: List[int], rx34_most: int, rx12_ages: List[int], rx12_most: int) -> str:
+    text = "VCR runs %s in %s, at least %d each. RX3-4 starts it %s after its cleaning (at most %d)" % (
+        _count(days, "day"), _count(campaigns, "campaign"), shortest, " and ".join(_count(a, "day") for a in rx34_ages) or "0 days", rx34_most)
+    if rx12_ages:
+        text += ", RX1-2 ends it at %s (at most %d)" % (" and ".join(_count(a, "day") for a in rx12_ages), rx12_most)
+    return text
+
+
+def cleanings_text(rx12: List[str], rx34: List[str]) -> str:
+    return "Cleanings: RX1-2 %s; RX3-4 %s" % (" and ".join(rx12) or "none", " and ".join(rx34) or "none")
+
+
+def ages_text(rx12: int, rx12_most: int, rx34: int) -> str:
+    return "RX1-2 max age in plan: %d days (≤ %d); RX3-4: %d days" % (rx12, rx12_most, rx34)
+
+
+def assumed_text(labels) -> str:
+    return "The loss of 5 t is an assumption for these grade changes: %s" % ", ".join(sorted(labels))
+
+
+def demand_check(fulfillment: List[dict]) -> dict:
+    short = ["%s short %d t" % (r["disp"], r["shortage"]) for r in fulfillment if r["shortage"] > 0]
+    if short:
+        return {"level": "warn", "text": "Demand not fully met: " + ", ".join(short), "about": "demand"}
+    return {"level": "ok", "text": "Demand fully met for all grades", "about": "demand"}
+
+
+def _stop_note(stopped: dict, d: int) -> str:
+    """Note of a day on which a what-if plant stop applies."""
+    pairs = [pair for pair, flags in stopped.items() if flags[d]]
+    return "Plant stopped" if len(pairs) == len(stopped) else "%s stopped" % pairs[0]
+
+
 def _grades_payload(cfg: dict) -> list:
     order = [g for g in SLOT_ORDER if g in cfg["grades"]]
     order += [g for g in cfg["grades"] if g not in order]
@@ -98,6 +154,22 @@ def plant_groups() -> list:
     file is usable straight away.
     """
     return _grades_payload(_load_config())
+
+
+def plant_rules() -> dict:
+    """The figures of plant_config.yaml a planner needs while editing a plan by hand."""
+    cfg = _load_config()
+    return {
+        "daily_tons": {g: int(v["daily_capacity_tons"]) for g, v in cfg["grades"].items()},
+        "min_run_days": {g: int(v["min_run_days"]) for g, v in cfg["grades"].items()},
+        "transitions": [[t["from"], t["to"]] for t in cfg["transitions"]],
+        "vcr_grades": [cfg["vcr"]["entry_grade"], cfg["vcr"]["internal_switch"]["to"]],
+        "vcr_min_days": int(cfg["vcr"]["min_total_days"]),
+        "cleaning_days": int(cfg["reactor"]["cleaning_days"]),
+        "max_age_days": int(cfg["reactor"]["rx12_max_age_days"]),
+        "qc_days": int(cfg.get("planning", {}).get("qc_days", 5)),
+        "butadiene_per_ton": float(cfg["butadiene"]["tons_per_ton"]),
+    }
 
 
 def _empty_payload(status: str, message: str, cfg: dict, solve_s: float, horizon: int, start_date: str) -> dict:
@@ -206,6 +278,177 @@ def _sample_response(req: dict, note: str) -> dict:
 # ----------------------------------------------------------------------------
 # CP-SAT model
 # ----------------------------------------------------------------------------
+class Reactors(NamedTuple):
+    """Per pair (RX1-2, RX3-4), a list over the days."""
+
+    run: tuple
+    clean: tuple
+    clean_start: tuple
+    age: tuple          # production days since the last cleaning: at the start of each day, then at the end
+
+
+def _add_reactor_rules(m, cfg: dict, vcr_main, vcr_start, vcr_end, first_ages, stopped) -> Reactors:
+    """Which pair runs or cleans on each day, given the VCR days of the schedule."""
+    rx12_max = int(cfg["reactor"]["rx12_max_age_days"])
+    rx12_vcr_end_max = int(cfg["reactor"]["rx12_max_age_at_vcr_end"]) - 1  # strict "<"
+    rx34_vcr_max = int(cfg["reactor"]["rx34_max_age_before_vcr"])
+    clean_days = int(cfg["reactor"]["cleaning_days"])
+    vcr_total_min = int(cfg["vcr"]["min_total_days"])
+    H = len(vcr_main)
+    Hr = range(H)
+
+    run12 = [m.NewBoolVar(f"run12_{d}") for d in Hr]
+    run34 = [m.NewBoolVar(f"run34_{d}") for d in Hr]
+    cl12 = [m.NewBoolVar(f"cl12_{d}") for d in Hr]
+    cl34 = [m.NewBoolVar(f"cl34_{d}") for d in Hr]
+    for d in Hr:
+        m.Add(run12[d] + cl12[d] <= 1)
+        m.Add(run34[d] + cl34[d] <= 1)
+        m.Add(cl12[d] + cl34[d] <= 1)
+        if any(flags[d] for flags in stopped.values()):
+            # A stopped pair cannot run. The other one takes over the BR grades
+            # unless it is cleaning; VCR waits for all four reactors.
+            for pair, runs, cleans in (("RX1-2", run12, cl12), ("RX3-4", run34, cl34)):
+                m.Add(runs[d] + cleans[d] == 0).OnlyEnforceIf(vcr_main[d])
+                if stopped[pair][d]:
+                    m.Add(runs[d] == 0)
+                else:
+                    m.Add(runs[d] + cleans[d] == 1).OnlyEnforceIf(vcr_main[d].Not())
+            continue
+        # VCR needs all four reactors; BR days use exactly one pair
+        m.Add(run12[d] == 1).OnlyEnforceIf(vcr_main[d])
+        m.Add(run34[d] == 1).OnlyEnforceIf(vcr_main[d])
+        m.Add(run12[d] + run34[d] == 1).OnlyEnforceIf(vcr_main[d].Not())
+    # cleaning windows are exactly `clean_days` long and never overlap
+    for d in range(H - 1):
+        m.Add(cl34[d + 1] == 1).OnlyEnforceIf(vcr_end[d])
+    starts_by_pair = []
+    for cl, cl_name in ((cl12, "cl12"), (cl34, "cl34")):
+        start_c = [m.NewBoolVar(f"{cl_name}_s_{d}") for d in Hr]
+        starts_by_pair.append(start_c)
+        for d in Hr:
+            m.Add(cl[d] == sum(start_c[j] for j in range(max(0, d - clean_days + 1), d + 1)))
+            for j in range(max(0, d - clean_days + 1), d):
+                m.AddBoolOr([start_c[d].Not(), start_c[j].Not()])
+    # ages = production days since last cleaning (reset to 0 by cleaning).
+    # The lists run to H (not H-1) so the LAST day's production counts too:
+    # an age that only reaches 60 in the morning would let the final day
+    # push a pair past its limit, which the evaluator then rightly flagged.
+    age12 = [m.NewIntVar(0, rx12_max, f"a12_{d}") for d in range(H + 1)]
+    age34 = [m.NewIntVar(0, rx12_max, f"a34_{d}") for d in range(H + 1)]
+    m.Add(age12[0] == first_ages[0])
+    m.Add(age34[0] == first_ages[1])
+    for ages, runs, starts in zip((age12, age34), (run12, run34), starts_by_pair):
+        for d in Hr:
+            advance = m.Add(ages[d + 1] == ages[d] + runs[d])
+            if d + 1 >= clean_days:
+                completed = starts[d + 1 - clean_days]
+                advance.OnlyEnforceIf(completed.Not())
+                m.Add(ages[d + 1] == 0).OnlyEnforceIf(completed)
+    # gates: RX3-4 young enough on the first VCR day; RX1-2 young enough on the last
+    for d in Hr:
+        m.Add(age34[d] <= rx34_vcr_max).OnlyEnforceIf(vcr_start[d])
+        # Age cannot decrease during VCR. Do not hide an impossible exit
+        # by starting a short VCR block just before the horizon ends.
+        m.Add(age12[d + 1] <= rx12_vcr_end_max).OnlyEnforceIf(vcr_main[d])
+        if H - d < vcr_total_min:
+            m.Add(age12[d] + vcr_total_min <= rx12_vcr_end_max).OnlyEnforceIf(vcr_start[d])
+    return Reactors((run12, run34), (cl12, cl34), tuple(starts_by_pair), (age12, age34))
+
+
+MOST_MOVED = 60             # days; further away counts the same
+
+
+def _calmest_reactors(cfg: dict, vcr, vcr_start, vcr_end, first_ages, stopped, keep=None, limit_s: float = 5.0):
+    """The reactor plan of a finished schedule with the fewest cleanings, then
+    the fewest changes of the running pair; None when none is found in time.
+
+    The main model only needs a reactor plan that is allowed, so it returns
+    one with needless cleanings and pairs that take turns every day.
+    `keep` (per pair, the first days of the cleanings planned so far) keeps
+    them there, or as near as the rules allow.
+    """
+    from ortools.sat.python import cp_model
+
+    m = cp_model.CpModel()
+    H = len(vcr)
+
+    def fixed(flags):
+        out = [m.NewBoolVar("") for _ in flags]
+        for var, flag in zip(out, flags):
+            m.Add(var == int(flag))
+        return out
+
+    rx = _add_reactor_rules(m, cfg, fixed(vcr), fixed(vcr_start), fixed(vcr_end), first_ages, stopped)
+    switches = []
+    for d in range(1, H):
+        if not vcr[d] and not vcr[d - 1]:
+            for runs in rx.run:
+                switch = m.NewBoolVar("")
+                m.Add(switch >= runs[d] - runs[d - 1])
+                switches.append(switch)
+    # the plan goes on after its last day: one pair must last while the other is cleaned
+    max_age, clean_days = int(cfg["reactor"]["rx12_max_age_days"]), int(cfg["reactor"]["cleaning_days"])
+    worn_out = []
+    for ages in rx.age:
+        worn = m.NewBoolVar("")
+        m.Add(ages[H] <= max_age - clean_days).OnlyEnforceIf(worn.Not())
+        worn_out.append(worn)
+    both_worn_out = m.NewBoolVar("")
+    m.Add(both_worn_out >= sum(worn_out) - 1)
+    # A cleaning rather moves a week and a half than that the pairs change once more.
+    moved = sum(min([MOST_MOVED, *(abs(d - day) for day in days)]) * start
+                for starts, days in zip(rx.clean_start, keep or ()) for d, start in enumerate(starts))
+    cleanings = sum(sum(starts) for starts in rx.clean_start)
+    m.Minimize(100_000 * both_worn_out + 1000 * cleanings + 10 * sum(switches) + moved)
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = limit_s
+    solver.parameters.num_search_workers = 1            # deterministic; it takes milliseconds
+    if solver.Solve(m) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return None
+    return Reactors(*(tuple([int(solver.Value(v)) for v in days] for days in pairs) for pairs in rx))
+
+
+def grade_days(campaigns: List[dict], known, horizon: int) -> List[str]:
+    """The grade of every day of a schedule. Raises ValueError when the campaigns do not fill the plan."""
+    if not campaigns:
+        raise ValueError("at least one campaign is required")
+    out = []
+    for campaign in campaigns:
+        grade, days = campaign["grade"], int(campaign["days"])
+        if grade not in known:
+            raise ValueError("unknown grade %r" % grade)
+        if days < 1:
+            raise ValueError("every campaign needs at least one day")
+        out.extend([grade] * days)
+    if len(out) != horizon:
+        raise ValueError("campaign days add up to %d but the horizon is %d days" % (len(out), horizon))
+    return out
+
+
+def _begin_with(m, is_main, schedule: List[int], workers: int, limit_s: float) -> None:
+    """Make a known schedule the solver's first solution, so its answer is never worse than that schedule.
+
+    A schedule names only the grade of each day. A short solve with those grades fixed adds the reactors and
+    the split over the products. When the rules do not allow the schedule, it stays a hint.
+    """
+    from ortools.sat.python import cp_model
+
+    for day, grade in zip(is_main, schedule):
+        for g, var in enumerate(day):
+            m.AddHint(var, int(g == grade))
+    solver = cp_model.CpSolver()
+    solver.parameters.fix_variables_to_their_hinted_value = True
+    solver.parameters.max_time_in_seconds = limit_s
+    solver.parameters.num_search_workers = workers
+    if solver.Solve(m) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return
+    values = list(solver.ResponseProto().solution)
+    m.ClearHints()
+    m.Proto().solution_hint.vars.extend(range(len(values)))
+    m.Proto().solution_hint.values.extend(values)
+
+
 def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
     from ortools.sat.python import cp_model
 
@@ -229,6 +472,7 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
     penalty = OBJ_CHANGEOVER_PENALTY.get(req.get("objective") or "maximize_fulfilled", 2)
 
     H = max(7, min(MAX_HORIZON_DAYS, int(req.get("horizon_days") or 28)))
+    begin = grade_days(req["start_from"], gi, H) if req.get("start_from") else None
 
     requested = req.get("demand") or {}
     demand = {}
@@ -248,10 +492,15 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
     # orders and the monthly forecast (optimization/planning.py), not from
     # tons per grade. demand then holds each group's net requirement.
     plan_inputs = None
+    what_if = changes.changes_of(req)
+    stopped = changes.stopped_days(what_if, dates)
+    down = [any(flags) for flags in zip(*stopped.values())]
+    rubber_supply = None
     if req.get("use_planning_data"):
         qc_days = int((cfg.get("planning") or {}).get("qc_days", 5))
-        plan_inputs = planning.load_inputs(grades, start, H, qc_days, req.get("monthly_product_demand"))
+        plan_inputs = planning.load_inputs(grades, start, H, qc_days, req)
         demand = planning.group_requirements(plan_inputs, grades)
+        rubber_supply = changes.rubber_supply(what_if, dates, float(cfg["butadiene"]["tons_per_ton"]))
 
     initial = req.get("initial") or {}
     g0 = gi.get(initial.get("grade") or grades[0], 0)
@@ -309,11 +558,18 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
         m.Add(total <= ceil_v).OnlyEnforceIf(chg[d])
         m.Add(total <= cap_v).OnlyEnforceIf(chg[d].Not())
     # The main-grade sequence identifies the switch even when outgoing
-    # production is zero. Keep the existing incoming-grade start rule.
+    # production is zero. Keep the existing incoming-grade start rule, except
+    # when the plant stands still (a stop, no butadiene): it restarts with
+    # the new grade.
     for d in range(1, H):
+        if down[d] or rubber_supply is not None:
+            continue
         for (f, t) in transitions:
             lit = [chg[d], is_main[d - 1][gi[f]], is_main[d][gi[t]]]
             m.Add(prod[d][gi[t]] >= 1).OnlyEnforceIf(lit)
+    if rubber_supply is not None:
+        for d in Hr:
+            m.Add(sum(sum(prod[t]) for t in range(d + 1)) <= sum(rubber_supply[: d + 1]))
 
     # ---- min run days -------------------------------------------------------
     for d in range(1, H):
@@ -373,56 +629,11 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
                 m.Add(chg[d] == 0)
 
     # ---- reactor lifecycle --------------------------------------------------
-    run12 = [m.NewBoolVar(f"run12_{d}") for d in Hr]
-    run34 = [m.NewBoolVar(f"run34_{d}") for d in Hr]
-    cl12 = [m.NewBoolVar(f"cl12_{d}") for d in Hr]
-    cl34 = [m.NewBoolVar(f"cl34_{d}") for d in Hr]
-    id12 = [m.NewBoolVar(f"id12_{d}") for d in Hr]
-    id34 = [m.NewBoolVar(f"id34_{d}") for d in Hr]
+    rx = _add_reactor_rules(m, cfg, vcr_main, vcr_start, vcr_end, (age12_0, age34_0), stopped)
+    run12, run34 = rx.run
     for d in Hr:
-        m.AddExactlyOne([run12[d], cl12[d], id12[d]])
-        m.AddExactlyOne([run34[d], cl34[d], id34[d]])
-        # VCR needs all four reactors; BR days use exactly one pair
-        m.Add(run12[d] == 1).OnlyEnforceIf(vcr_main[d])
-        m.Add(run34[d] == 1).OnlyEnforceIf(vcr_main[d])
-        m.Add(run12[d] + run34[d] == 1).OnlyEnforceIf(vcr_main[d].Not())
-        m.Add(cl12[d] + cl34[d] <= 1)
-        m.Add(run34[d] == 1).OnlyEnforceIf(cl12[d])
-        m.Add(run12[d] == 1).OnlyEnforceIf(cl34[d])
-    # cleaning windows are exactly `clean_days` long and never overlap
-    for d in range(H - 1):
-        m.Add(cl34[d + 1] == 1).OnlyEnforceIf(vcr_end[d])
-    starts_by_pair = []
-    for cl, cl_name in ((cl12, "cl12"), (cl34, "cl34")):
-        start_c = [m.NewBoolVar(f"{cl_name}_s_{d}") for d in Hr]
-        starts_by_pair.append(start_c)
-        for d in Hr:
-            m.Add(cl[d] == sum(start_c[j] for j in range(max(0, d - clean_days + 1), d + 1)))
-            for j in range(max(0, d - clean_days + 1), d):
-                m.AddBoolOr([start_c[d].Not(), start_c[j].Not()])
-    # ages = production days since last cleaning (reset to 0 by cleaning).
-    # The lists run to H (not H-1) so the LAST day's production counts too:
-    # an age that only reaches 60 in the morning would let the final day
-    # push a pair past its limit, which the evaluator then rightly flagged.
-    age12 = [m.NewIntVar(0, rx12_max, f"a12_{d}") for d in range(H + 1)]
-    age34 = [m.NewIntVar(0, rx12_max, f"a34_{d}") for d in range(H + 1)]
-    m.Add(age12[0] == age12_0)
-    m.Add(age34[0] == age34_0)
-    for ages, runs, starts in zip((age12, age34), (run12, run34), starts_by_pair):
-        for d in Hr:
-            advance = m.Add(ages[d + 1] == ages[d] + runs[d])
-            if d + 1 >= clean_days:
-                completed = starts[d + 1 - clean_days]
-                advance.OnlyEnforceIf(completed.Not())
-                m.Add(ages[d + 1] == 0).OnlyEnforceIf(completed)
-    # gates: RX3-4 young enough on the first VCR day; RX1-2 young enough on the last
-    for d in Hr:
-        m.Add(age34[d] <= rx34_vcr_max).OnlyEnforceIf(vcr_start[d])
-        # Age cannot decrease during VCR. Do not hide an impossible exit
-        # by starting a short VCR block just before the horizon ends.
-        m.Add(age12[d + 1] <= rx12_vcr_end_max).OnlyEnforceIf(vcr_main[d])
-        if H - d < vcr_total_min:
-            m.Add(age12[d] + vcr_total_min <= rx12_vcr_end_max).OnlyEnforceIf(vcr_start[d])
+        if down[d]:
+            m.Add(sum(prod[d]) <= max(caps) * (run12[d] + run34[d]))
 
     # ---- objective ----------------------------------------------------------
     changeovers = sum(chg[d] for d in range(1, H))
@@ -441,13 +652,17 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
         m.Maximize(sum(fulfill) - penalty * changeovers)
 
     # ---- solve --------------------------------------------------------------
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = float(max(5, min(int(req.get("time_limit_s") or 30), 180)))
+    limit_s = float(max(5, min(int(req.get("time_limit_s") or 30), 300)))
     # 8 parallel workers find good plans fast but are nondeterministic - the
     # returned plan varies with machine load (the flaky self-test failure).
     # Callers that need reproducible plans (the self-test) pass 1.
-    workers = req.get("num_search_workers")
-    solver.parameters.num_search_workers = int(workers) if workers else 8
+    workers = int(req.get("num_search_workers") or 8)
+    began = time.perf_counter()
+    if begin:
+        _begin_with(m, is_main, [gi[g] for g in begin], workers, START_SHARE * limit_s)
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = max(1.0, limit_s - (time.perf_counter() - began))
+    solver.parameters.num_search_workers = workers
     status = solver.Solve(m)
     solve_s = round(time.perf_counter() - started, 3)
 
@@ -469,25 +684,33 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
 
     mains = [grades[val(main[d])] for d in Hr]
     chg_flags = [False] + [val(chg[d]) == 1 for d in range(1, H)]
-    run12_v = [val(run12[d]) == 1 for d in Hr]
-    run34_v = [val(run34[d]) == 1 for d in Hr]
-    cl12_v = [val(cl12[d]) == 1 for d in Hr]
-    cl34_v = [val(cl34[d]) == 1 for d in Hr]
     vcr_v = [val(vcr_main[d]) == 1 for d in Hr]
     start_vcr_v = [val(vcr_start[d]) == 1 for d in Hr]
     end_vcr_v = [val(vcr_end[d]) == 1 for d in Hr]
-    age12_v = [val(age12[d]) for d in Hr] + [val(age12[H])]   # day starts, then the true end age
-    age34_v = [val(age34[d]) for d in Hr] + [val(age34[H])]
+    reactors = _calmest_reactors(cfg, vcr_v, start_vcr_v, end_vcr_v, (age12_0, age34_0), stopped) \
+        or Reactors(*(tuple([val(v) for v in days] for days in pairs) for pairs in rx))
+    run12_v, run34_v = ([bool(v) for v in days] for days in reactors.run)
+    cl12_v, cl34_v = ([bool(v) for v in days] for days in reactors.clean)
+    age12_v, age34_v = reactors.age         # day starts, then the true end age
 
-    produced = {g: sum(val(prod[d][gi[g]]) for d in Hr) for g in grades}
-    plan_out = planning.report(plan_model, val, dates) if plan_model is not None else None
+    made = [{g: val(prod[d][gi[g]]) for g in grades} for d in Hr]
+    plan_out = None
+    if plan_inputs is not None:
+        # The best split of the schedule found, exactly as the evaluator works
+        # it out: a plan stopped at the time limit gets better, and opening it
+        # for editing changes no figure.
+        undisturbed = allocation.day_outputs(mains, [True] * H, dict(zip(grades, caps)), transitions)
+        outputs = allocation.day_outputs(
+            mains, [run12_v[d] or run34_v[d] for d in Hr], dict(zip(grades, caps)), transitions)
+        group_tons, product_tons = allocation.allocate(plan_inputs, outputs, rubber_supply)
+        made = [{g: day.get(g, 0) for g in grades} for day in group_tons]
+        disruptions = changes.disruption_report(
+            what_if, dates, float(cfg["butadiene"]["tons_per_ton"]), stopped, undisturbed, outputs,
+            [sum(day.values()) for day in group_tons])
+        plan_out = planning.report(planning.attach_free(plan_inputs, product_tons), dates)
+    produced = {g: sum(day[g] for day in made) for g in grades}
     if plan_out is not None:
-        # shortage per product (one product's surplus cannot cover another)
-        by_product = plan_out["produced_by_product"]
-        shortage = {g: 0 for g in grades}
-        for product in plan_inputs.products:
-            need = int(round(planning.net_requirement(product)))
-            shortage[product.group] += max(0, need - by_product[product.material_no])
+        shortage = planning.group_shortages(plan_inputs, grades, product_tons)
     else:
         shortage = {g: max(0, demand[g] - produced[g]) for g in grades}
     fulfillment = []
@@ -527,8 +750,7 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
             f = mains[d - 1]
             pair = (f, cur)
             cap = transitions[pair]
-            parts = [{"grade": f, "tons": val(prod[d][gi[f]])},
-                     {"grade": cur, "tons": val(prod[d][gi[cur]])}]
+            parts = [{"grade": f, "tons": made[d][f]}, {"grade": cur, "tons": made[d][cur]}]
             parts = [p for p in parts if p["tons"] > 0] or [{"grade": cur, "tons": 0}]
             chg_list.append("%s→%s" % (_display(f), _display(cur)))
             if pair in assumed_pairs:
@@ -537,8 +759,10 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
             else:
                 notes.append("Changeover %s→%s" % (_display(f), _display(cur)))
         else:
-            parts = [{"grade": cur, "tons": val(prod[d][gi[cur]])}]
+            parts = [{"grade": cur, "tons": made[d][cur]}]
             cap = None
+        if down[d]:
+            notes.append(_stop_note(stopped, d))
         if start_vcr_v[d]:
             notes.append("VCR campaign starts")
         if end_vcr_v[d]:
@@ -547,8 +771,8 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
             notes.append("RX1-2 cleaning starts (%d days)" % clean_days)
         if cl34_v[d] and (d == 0 or not cl34_v[d - 1]):
             notes.append("RX3-4 cleaning starts (%d days)" % clean_days)
-        p1s = "prod" if run12_v[d] else ("clean" if cl12_v[d] else "idle")
-        p2s = "prod" if run34_v[d] else ("clean" if cl34_v[d] else "idle")
+        p1s = "prod" if run12_v[d] else "clean" if cl12_v[d] else "stop" if stopped["RX1-2"][d] else "idle"
+        p2s = "prod" if run34_v[d] else "clean" if cl34_v[d] else "stop" if stopped["RX3-4"][d] else "idle"
         parts_prod = parts if p1s == "prod" or p2s == "prod" else []
         days.append({
             "iso": dd.isoformat(),
@@ -566,7 +790,8 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
                 "status": (p1s, p2s)[pi],
                 "parts": parts_prod if (p1s, p2s)[pi] == "prod" else [],
             } for rid, pi in [("RX1", 0), ("RX2", 0), ("RX3", 1), ("RX4", 1)]],
-            "rx": "RX1-4" if vcr_v[d] else ("RX1-2" if run12_v[d] else "RX3-4"),
+            "rx": ("RX1-4" if run12_v[d] and run34_v[d] else "RX1-2" if run12_v[d]
+                   else "RX3-4" if run34_v[d] else "—"),
             "note": " · ".join(notes),
         })
         if plan_out is not None:
@@ -587,8 +812,7 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
     checks = boundary_checks(vcr_v, {"RX1-2": cl12_v, "RX3-4": cl34_v}, vcr_total_min, clean_days)
     checks.append({
         "level": "ok",
-        "text": ("%d changeovers, all in the Allow_GradeChange table: %s" % (len(chg_list), ", ".join(chg_list)))
-                if chg_list else "No changeover in this plan",
+        "text": changes_text(chg_list),
     })
     campaigns = []
     d0 = 0
@@ -598,38 +822,27 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
             d0 = d
     checks.append({
         "level": "ok",
-        "text": "Campaigns: " + " · ".join("%s %dd (min %d)" % (_display(g), length, min_runs[gi[g]])
-                                           for g, length in campaigns),
+        "text": campaigns_text((g, length, min_runs[gi[g]]) for g, length in campaigns),
     })
     if vcr_days:
         s_ages = [age34_v[d] for d in Hr if start_vcr_v[d]]
         e_ages = [age12_v[d + 1] for d in Hr if end_vcr_v[d]]
-        checks.append({"level": "ok", "text": "VCR: %d days across %d campaign(s) (≥ %d required)"
-                       % (vcr_days, n_campaigns, vcr_total_min)})
-        checks.append({"level": "ok", "text": "RX ages at VCR boundaries — start RX3-4: %s (≤ %d) · end RX1-2: %s (< %d)"
-                       % (s_ages, rx34_vcr_max, e_ages, rx12_vcr_end_max + 1)})
+        checks.append({"level": "ok", "text": vcr_text(vcr_days, n_campaigns, vcr_total_min, s_ages, rx34_vcr_max, e_ages, rx12_vcr_end_max)})
     else:
-        checks.append({"level": "ok", "text": "No VCR campaign scheduled — age gates not triggered"})
-    checks.append({"level": "ok", "text": "Cleanings — RX1-2: %s · RX3-4: %s"
-                   % (" and ".join(campaign_windows(cl12_v)) or "none",
-                      " and ".join(campaign_windows(cl34_v)) or "none")})
-    checks.append({"level": "ok", "text": "RX1-2 max age in plan: %d days (≤ %d) · RX3-4 max age: %d"
-                   % (max(age12_v), rx12_max, max(age34_v))})
+        checks.append({"level": "ok", "text": NO_VCR})
+    checks.append({"level": "ok", "text": cleanings_text(campaign_windows(cl12_v), campaign_windows(cl34_v))})
+    checks.append({"level": "ok", "text": ages_text(max(age12_v), rx12_max, max(age34_v))})
     if any(chg_flags):
-        checks.append({"level": "ok", "text": "All grade switches fall on weekdays, none on holidays"})
+        checks.append({"level": "ok", "text": WORKING_DAYS})
     if assumed_used:
-        checks.append({"level": "warn", "text": "Assumed −5 t losses applied to: %s" % ", ".join(sorted(assumed_used))})
+        checks.append({"level": "warn", "text": assumed_text(assumed_used)})
     if plan_out is not None:
         planned_groups = {product.group for product in plan_inputs.products}
         plan_out["planning"]["unallocated_tons"] = {
             g: produced[g] for g in grades if g not in planned_groups and produced[g] > 0}
         checks.extend(planning.checks(plan_out["planning"]))
-    short_rows = [r for r in fulfillment if r["shortage"] > 0]
-    if short_rows:
-        checks.append({"level": "warn", "text": "Demand not fully met: "
-                       + ", ".join("%s short %d t" % (r["disp"], r["shortage"]) for r in short_rows)})
-    else:
-        checks.append({"level": "ok", "text": "Demand fully met for all grades"})
+        checks.extend(changes.checks(disruptions))
+    checks.append(demand_check(fulfillment))
 
     total_tons = sum(produced.values())
     total_demand = sum(demand.values())
@@ -660,6 +873,7 @@ def _solve_cspat(cfg: dict, req: dict, started: float) -> dict:
     }
     if plan_out is not None:
         result["planning"] = plan_out["planning"]
+        result["disruptions"] = disruptions
     return result
 
 

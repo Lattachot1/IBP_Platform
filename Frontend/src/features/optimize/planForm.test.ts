@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  BASE_FORM, MONTHS_MAX, MONTHS_MIN, PRESETS, buildRequest, demandError,
-  monthHorizonDays, monthStartIso, nextMondayIso, scaleDemand,
+  BASE_FORM, MONTHS_MAX, MONTHS_MIN, buildRequest, defaultStartIso, demandError, formFromRequest, formKey,
+  monthHorizonDays, monthStartIso, nextMondayIso, planEndIso, type PlanForm,
 } from './planForm';
-import { DEMAND_DEFAULT } from './samplePlan';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -13,7 +12,7 @@ afterEach(() => {
 describe('buildRequest', () => {
   it('maps every form field to the OptimizeRequest body', () => {
     expect(buildRequest({ ...BASE_FORM, startDate: '2026-11-09' })).toEqual({
-      horizon_days: 84,          // Nov 9 through Jan 31 (3 calendar months)
+      horizon_days: 53,          // Nov 9 through Dec 31 (2 calendar months)
       start_date: '2026-11-09',
       objective: 'maximize_fulfilled',
       holidays: [],
@@ -29,7 +28,7 @@ describe('buildRequest', () => {
     vi.setSystemTime(new Date('2026-11-05T09:00:00'));
     const body = buildRequest(BASE_FORM);
     expect(body.start_date).toBe('2026-11-09');
-    expect(body.horizon_days).toBe(84);
+    expect(body.horizon_days).toBe(53);
   });
 
   it('sends only explicit demand totals for the selected months', () => {
@@ -109,6 +108,27 @@ describe('monthHorizonDays / monthStartIso', () => {
   });
 });
 
+describe('planEndIso', () => {
+  it('ends the plan on the last day of its last month', () => {
+    expect(planEndIso({ ...BASE_FORM, startDate: '2026-12-10', months: 1 })).toBe('2026-12-31');
+    expect(planEndIso({ ...BASE_FORM, startDate: '2026-12-10', months: 3 })).toBe('2027-02-28');
+  });
+});
+
+describe('defaultStartIso', () => {
+  // Thursday 24 Dec 2026: the next Monday is 28 Dec
+  it.each([
+    ['no stock report: next Monday', null, '2026-12-28'],
+    ['a recent report: next Monday', '2026-12-22', '2026-12-28'],
+    ['a report of exactly a week on Monday still counts', '2026-12-21', '2026-12-28'],
+    ['an older report: the day after it, where its stock is still true', '2026-12-09', '2026-12-10'],
+  ])('%s', (_, stockDate, expected) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-24T09:00:00'));
+    expect(defaultStartIso(stockDate)).toBe(expected);
+  });
+});
+
 describe('nextMondayIso', () => {
   it.each([
     ['a Monday never starts the plan today', '2026-11-02T09:00:00', '2026-11-09'],
@@ -121,32 +141,26 @@ describe('nextMondayIso', () => {
   });
 });
 
-describe('scaleDemand', () => {
-  it('scales and rounds every grade', () => {
-    expect(scaleDemand({ BR150: 2600, BR360B: 401 }, 1.2)).toEqual({ BR150: 3120, BR360B: 481 });
-  });
-});
+describe('formFromRequest', () => {
+  const form: PlanForm = {
+    ...BASE_FORM, startDate: '2026-12-10', months: 2, objective: 'balance', holidays: ['2026-12-31'],
+    initGrade: 'BR150L', remainDays: 1, rx12Age: 12, rx34Age: 7, timeLimitS: 90, withForecast: true,
+    monthlyDemand: { '2026-12-01': { '990101': '120.5' }, '2027-01-01': { '990101': '80' } },
+  };
 
-describe('PRESETS', () => {
-  const current = { ...BASE_FORM, startDate: '2026-11-09', holidays: ['2026-12-05'], months: 2, rx12Age: 10 };
-
-  it('reset the plan inputs but keep the calendar', () => {
-    PRESETS.forEach((p) => {
-      const { form: next } = p.apply(current);
-      expect(next.startDate).toBe('2026-11-09');
-      expect(next.holidays).toEqual(['2026-12-05']);
-      expect(next.months).toBe(BASE_FORM.months);
-    });
+  it('gives the form a plan was made with', () => {
+    expect(formFromRequest(buildRequest(form))).toEqual(form);
   });
 
-  it('set their own demand or plant state', () => {
-    const byId = Object.fromEntries(PRESETS.map((p) => [p.id, p.apply(current)]));
-    const total = (scenario: ReturnType<typeof PRESETS[number]["apply"]>, grade: string) => Object.values(scenario.gradeDemand)
-      .reduce((sum, month) => sum + Number(month[grade]), 0);
-    expect(total(byId.surge, 'BR150')).toBe(3120);
-    expect(total(byId.vcr, 'VCR412')).toBe(1500);
-    expect(total(byId.vcr, 'VCR617')).toBe(2000);
-    expect(byId.clean.form.rx12Age).toBe(58);
-    expect(total(byId.base, 'BR150')).toBe(DEMAND_DEFAULT.BR150);
+  it('knows a plan for the orders only', () => {
+    const ordersOnly = formFromRequest(buildRequest({ ...form, monthlyDemand: {}, withForecast: false }));
+    expect(ordersOnly.withForecast).toBe(false);
+    expect(ordersOnly.monthlyDemand).toEqual({});
+  });
+
+  it('has the same key as long as nothing in the request changes', () => {
+    expect(formKey(formFromRequest(buildRequest(form)))).toBe(formKey(form));
+    expect(formKey({ ...form, months: 3 })).not.toBe(formKey(form));
+    expect(formKey({ ...form, timeLimitS: 120 })).toBe(formKey(form));         // a longer search is for the same plan
   });
 });

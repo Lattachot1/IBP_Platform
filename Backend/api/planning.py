@@ -25,6 +25,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from optimization import coverage
 from optimization.engine import plant_groups
 from optimization.planning import product_demand_grid
 from planning_data import imports, products, stock_workbook, store
@@ -245,6 +246,16 @@ def handle_read_qc_lots(status: Optional[Literal["in_qc", "released", "rejected"
         raise _unavailable("could not load QC lots")
 
 
+@router.get("/api/v1/order-coverage")
+def handle_order_coverage() -> dict:
+    """Which open orders the stock and the lots in QC already serve, and what
+    still has to be produced - before any plan is made."""
+    try:
+        return coverage.load_order_coverage()
+    except StoreUnavailable:
+        raise _unavailable("could not load the order coverage")
+
+
 @router.get("/api/v1/sales-orders", response_model=List[SalesOrder])
 def handle_read_sales_orders(status: Optional[Literal["open", "closed", "cancelled"]] = None,
                              due_from: Optional[date] = None, due_to: Optional[date] = None) -> List[SalesOrder]:
@@ -360,7 +371,7 @@ def handle_forecast_grid(start_month: str, months: int = Query(default=3, ge=1, 
                 group_code=group, month=month,
                 tons=row.tons if row else None, source=row.source if row else None,
                 updated_by=row.updated_by if row else None,
-                ordered_tons=ordered.get((group, month), 0.0)))
+                ordered_tons=round(ordered.get((group, month), 0.0), 3)))
             month = _shift_month(month, 1)
     return cells
 

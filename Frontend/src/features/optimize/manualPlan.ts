@@ -44,12 +44,8 @@ export const CLEAN_DAYS = 7;
 
 export const PAIRS: Pair[] = ['RX1-2', 'RX3-4'];
 
-export function pairOfReactor(reactorId: string): Pair {
-  return reactorId === 'RX1' || reactorId === 'RX2' ? 'RX1-2' : 'RX3-4';
-}
-
 /** Main grade of each plan day (the incoming grade on changeover days). */
-function mainsFromResult(res: OptimizeResult): string[] {
+export function mainsFromResult(res: OptimizeResult): string[] {
   const mains: string[] = [];
   res.days.forEach((d) => {
     if (d.main_grade) {
@@ -209,23 +205,97 @@ export function resizeCampaign(draft: Draft, index: number, days: number): Draft
   return normalize({ ...draft, campaigns, pair_plan: cloneSegments(draft.pair_plan) });
 }
 
-export function swapCampaign(draft: Draft, index: number, dir: -1 | 1): Draft {
-  const j = index + dir;
-  if (j < 0 || j >= draft.campaigns.length) return draft;
+/**
+ * Give campaign `index` exactly `days` days and move every later campaign
+ * along. The horizon stays filled: the last campaign gets longer or shorter,
+ * and campaigns pushed past the end drop out.
+ */
+export function resizeAndShift(draft: Draft, index: number, days: number): Draft {
+  const horizon = horizonOf(draft);
+  const start = campaignStarts(draft)[index];
+  if (index >= draft.campaigns.length - 1) return draft;
   const campaigns = draft.campaigns.map((c) => ({ ...c }));
-  [campaigns[index], campaigns[j]] = [campaigns[j], campaigns[index]];
-  const pair_plan = draft.pair_plan.map((s) => ({
-    ...s,
-    campaign: s.campaign === index ? j : s.campaign === j ? index : s.campaign,
-  }));
-  return normalize({ ...draft, campaigns, pair_plan });
+  campaigns[index].days = Math.min(horizon - start, Math.max(1, Math.round(days)));
+  return normalize({ ...draft, ...fitTo(campaigns, cloneSegments(draft.pair_plan), horizon) });
+}
+
+/** Cut or stretch the end of a campaign list so that it fills `horizon` days. */
+function fitTo(campaigns: Campaign[], pair_plan: PairSegment[], horizon: number) {
+  let over = campaigns.reduce((sum, c) => sum + c.days, 0) - horizon;
+  while (over > 0) {
+    const last = campaigns[campaigns.length - 1];
+    if (last.days > over) {
+      last.days -= over;
+      over = 0;
+    } else {
+      over -= last.days;
+      campaigns.pop();
+    }
+  }
+  if (over < 0) campaigns[campaigns.length - 1].days -= over;
+  return { campaigns, pair_plan: pair_plan.filter((s) => s.campaign < campaigns.length) };
+}
+
+/**
+ * Move campaign `from` to position `to` in the sequence. Neighbours of the
+ * same grade are not merged, so a drag can go on; `normalize` when it ends.
+ */
+export function moveCampaign(draft: Draft, from: number, to: number): Draft {
+  const target = Math.min(draft.campaigns.length - 1, Math.max(0, to));
+  if (target === from || !draft.campaigns[from]) return draft;
+  const order = draft.campaigns.map((_, i) => i);
+  order.splice(target, 0, ...order.splice(from, 1));
+  const place = new Map(order.map((was, now) => [was, now]));
+  return {
+    ...draft,
+    campaigns: order.map((i) => ({ ...draft.campaigns[i] })),
+    pair_plan: draft.pair_plan.map((s) => ({ ...s, campaign: place.get(s.campaign)! })).sort((a, b) => a.campaign - b.campaign || a.offset - b.offset),
+  };
+}
+
+/** Where a campaign lands when its bar is dragged by `days`: it changes places once its middle passes a neighbour's middle. */
+export function dropPosition(draft: Draft, index: number, days: number): number {
+  const starts = campaignStarts(draft);
+  const middle = (i: number) => starts[i] + draft.campaigns[i].days / 2;
+  const dropped = middle(index) + days;
+  let position = 0;
+  draft.campaigns.forEach((_, i) => {
+    if (i !== index && middle(i) < dropped) position += 1;
+  });
+  return position;
+}
+
+/** Do two plans run the same grades on the same days? */
+export const sameCampaigns = (a: Draft, b: Draft) => JSON.stringify(a.campaigns) === JSON.stringify(b.campaigns);
+
+/** Index of the campaign that day `day` belongs to. */
+export function campaignAt(draft: Draft, day: number): number {
+  return locate(campaignStarts(draft), draft.campaigns, day).campaign;
+}
+
+/** Run campaign `index` on `pair`; the campaigns after it keep theirs. */
+export function setCampaignPair(draft: Draft, index: number, pair: Pair): Draft {
+  const before = draft.pair_plan.filter((s) => s.campaign <= index);
+  const after = draft.pair_plan.filter((s) => s.campaign > index);
+  const carriesOver = before[before.length - 1]?.pair ?? PAIRS[0];
+  const keepsNext = index + 1 < draft.campaigns.length && !after.some((s) => s.campaign === index + 1 && s.offset === 0);
+  return normalize({
+    ...draft,
+    campaigns: draft.campaigns.map((c) => ({ ...c })),
+    pair_plan: [
+      ...before.filter((s) => s.campaign < index),
+      { campaign: index, offset: 0, pair },
+      ...(keepsNext ? [{ campaign: index + 1, offset: 0, pair: carriesOver }] : []),
+      ...cloneSegments(after),
+    ],
+  });
 }
 
 /** Carve a new campaign of `grade` out of the end of campaign `index`. */
-export function splitCampaign(draft: Draft, index: number, grade: string): Draft {
+export function splitCampaign(draft: Draft, index: number, grade: string, days = 2): Draft {
   const c = draft.campaigns[index];
   if (!c || c.days < 2) return draft;
-  const newDays = Math.min(2, c.days - 1);
+  const newDays = Math.min(Math.max(1, days), c.days - 1);
   const keep = c.days - newDays;
   const campaigns = draft.campaigns.map((x) => ({ ...x }));
   campaigns[index].days = keep;
@@ -290,10 +360,4 @@ export function conflictDaysOf(res: OptimizeResult | null): Set<number> {
     if (c.level === 'conflict') (c.days ?? []).forEach((d) => out.add(d));
   });
   return out;
-}
-
-export function conflictCount(res: OptimizeResult | null): number {
-  if (!res) return 0;
-  if (typeof res.conflicts === 'number') return res.conflicts;
-  return res.checks.filter((c) => c.level === 'conflict').length;
 }

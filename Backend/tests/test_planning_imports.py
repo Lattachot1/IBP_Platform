@@ -194,15 +194,15 @@ def test_sales_order_edit_rejects_invalid_or_missing_items():
 
 
 def test_sales_order_ship_to_code_is_stored_and_updated():
-    post("sales-orders", SHIP_TO_HEADER + "2002054468,10,990101,20,2026/11/12,50629\n")
-    post("sales-orders", SHIP_TO_HEADER + "2002054469,10,990101,10,2026/11/12,\n")
+    post("sales-orders", SHIP_TO_HEADER + "9100009001,10,990101,20,2026/11/12,50629\n")
+    post("sales-orders", SHIP_TO_HEADER + "9100009002,10,990101,10,2026/11/12,\n")
     rows = client.get("/api/v1/sales-orders").json()
     ship_to = {r["order_no"]: r["ship_to"] for r in rows}
-    assert ship_to["2002054468"] == "50629" and ship_to["2002054469"] is None
+    assert ship_to["9100009001"] == "50629" and ship_to["9100009002"] is None
     # a re-import may update the ship-to code (an order rerouted in SAP)
-    post("sales-orders", SHIP_TO_HEADER + "2002054468,10,990101,20,2026/11/12,50630\n")
+    post("sales-orders", SHIP_TO_HEADER + "9100009001,10,990101,20,2026/11/12,50630\n")
     rows = client.get("/api/v1/sales-orders").json()
-    assert {r["order_no"]: r["ship_to"] for r in rows}["2002054468"] == "50630"
+    assert {r["order_no"]: r["ship_to"] for r in rows}["9100009001"] == "50630"
 
 
 def test_reimport_updates_instead_of_duplicating():

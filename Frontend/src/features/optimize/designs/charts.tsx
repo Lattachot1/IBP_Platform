@@ -1,0 +1,269 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+
+import { AXIS, GRID } from '@/components/charts/theme';
+import { formatRounded, formatShortDay, plural } from '@/lib/format';
+
+import { gradeColor } from '../grades';
+import { niceTop } from '../gantt/timeline';
+import type { OptimizeResult } from '../types';
+import type { ProductView } from './productView';
+
+/** Orders on their loading date and orders past it, as in the Gantt of the plan page. */
+export const READY = '#94a3b8';
+export const LATE = '#dc2626';
+const BEFORE = '#334155';
+/** room for the numbers of the axis above the top line */
+const HEAD = 8;
+/** and under the lowest one */
+const FOOT = 7;
+
+export interface Axis {
+  /** px left of the first day */
+  gutter: number;
+  dayW: number;
+}
+
+export type ShowHover = (event: { clientX: number; clientY: number }, content: ReactNode) => void;
+
+interface ChartProps {
+  result: OptimizeResult;
+  view: ProductView;
+  /** the product before the planner's changes, dashed */
+  before: ProductView | null;
+  axis: Axis;
+  height: number;
+  /** the dates under the chart, for a chart that stands alone */
+  dates?: boolean;
+  /** days to point out: a run of the product */
+  mark?: { from: number; days: number } | null;
+  /** the day under the pointer, shared by the charts on one axis */
+  day: number | null;
+  onDay: (day: number | null) => void;
+  onHover: ShowHover;
+  onLeave: () => void;
+}
+
+/** The width an element has, for charts that fill it. */
+export function useWidth<T extends HTMLElement>(first = 900) {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(first);
+  useEffect(() => {
+    if (!ref.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+export function Key({ color, dashed, line, children }: { color: string; dashed?: boolean; line?: boolean; children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {line || dashed
+        ? <i className={`w-4 border-t-2 ${dashed ? 'border-dashed' : ''}`} style={{ borderColor: color }} aria-hidden="true" />
+        : <i className="h-2.5 w-2.5 rounded-[2px]" style={{ background: color }} aria-hidden="true" />}
+      {children}
+    </span>
+  );
+}
+
+/** Title and legend of a chart; it stays in view when the days scroll sideways. */
+export function ChartHead({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="sticky left-0 flex w-fit max-w-full flex-wrap items-center gap-x-4 gap-y-1 pb-1">
+      <h3 className="text-[13px] font-semibold text-slate-900">{title}</h3>
+      <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-600">{children}</span>
+    </div>
+  );
+}
+
+/** Grid, axis numbers, weekends, crosshair and the pointer: the frame of every chart along the days. */
+function DayFrame({ result, axis, height, dates, mark, ticks, y, day, onDay, onHover, onLeave, label, tip, children }: Omit<ChartProps, 'view' | 'before'> & {
+  ticks: number[];
+  y: (tons: number) => number;
+  label: string;
+  tip: (day: number) => ReactNode;
+  children: ReactNode;
+}) {
+  const { gutter, dayW } = axis;
+  const width = result.days.length * dayW;
+  return (
+    <svg
+      width={gutter + width}
+      height={height + (dates ? 16 : 0)}
+      role="img"
+      aria-label={label}
+      className="block"
+      onPointerMove={(event) => {
+        const at = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left - gutter) / dayW);
+        if (at < 0 || at >= result.days.length) { onDay(null); onLeave(); return; }
+        onDay(at);
+        onHover(event, tip(at));
+      }}
+      onPointerLeave={() => { onDay(null); onLeave(); }}
+    >
+      <g transform={`translate(${gutter} 0)`}>
+        {result.days.map((d, i) => (d.wknd ? <rect key={d.iso} x={i * dayW} width={dayW} y={HEAD} height={height - HEAD} fill="#f8fafc" /> : null))}
+        {mark && <rect x={mark.from * dayW} width={mark.days * dayW} y={HEAD} height={height - HEAD} fill="#bae0fd" opacity={0.45} />}
+        {dates && result.days.map((d, i) => (isMonday(d.iso) || (i === 0 && !isMonday(result.days[1]?.iso ?? d.iso)) ? (
+          <text key={d.iso} x={(i + 0.5) * dayW} y={height + 11} textAnchor="middle" fontSize={11} fill="#475569">{Number(d.iso.slice(8)) < 8 || i === 0 ? formatShortDay(d.iso) : Number(d.iso.slice(8))}</text>
+        ) : null))}
+        {ticks.map((tick) => (
+          <g key={tick}>
+            <line x1={0} x2={width} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? AXIS : GRID} />
+            <text x={-8} y={y(tick)} dy="0.32em" textAnchor="end" fontSize={11} fill="#475569" className="tabular-nums">{formatRounded(Math.abs(tick))}</text>
+          </g>
+        ))}
+        {day !== null && <rect x={day * dayW} width={dayW} y={HEAD} height={height - HEAD} fill="#0f172a" opacity={0.06} />}
+        {children}
+      </g>
+    </svg>
+  );
+}
+
+export const isMonday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay() === 1;
+
+const TipRow = ({ name, value }: { name: string; value: string }) => (
+  <div className="flex justify-between gap-5"><span>{name}</span><span className="font-medium tabular-nums text-slate-900">{value}</span></div>
+);
+
+/** A column with a rounded end, standing on (or hanging from) the zero line. */
+function column(x: number, w: number, from: number, to: number): string {
+  const r = Math.min(3, w / 2, Math.abs(to - from));
+  const s = to < from ? 1 : -1;
+  return `M${x} ${from}V${to + s * r}Q${x} ${to} ${x + r} ${to}H${x + w - r}Q${x + w} ${to} ${x + w} ${to + s * r}V${from}Z`;
+}
+
+const columnWidth = (dayW: number) => Math.min(20, Math.max(3, dayW - 3));
+
+/** Stock above the line, orders that wait for it below: one scale in tons. */
+export function StockChart(props: ChartProps) {
+  const { result, view, before, axis: { dayW }, height } = props;
+  const top = niceTop(Math.max(view.minStock, ...view.stock, ...(before?.stock ?? [])));
+  const most = Math.max(0, ...view.waiting, ...(before?.waiting ?? []));
+  const bottom = most > 0 ? niceTop(most) : 0;
+  const y = (tons: number) => HEAD + ((top - tons) / (top + bottom)) * (height - HEAD - FOOT);
+  const mid = (i: number) => (i + 0.5) * dayW;
+  const line = (values: number[]) => values.map((v, i) => `${i ? 'L' : 'M'}${mid(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  const w = columnWidth(dayW);
+  // only where something waited: elsewhere the line would lie on the axis
+  const steps = (values: number[]) => values.map((v, i) => {
+    if (v <= 0) return '';
+    const from = values[i - 1] > 0 ? 'L' : `M${i * dayW} ${y(0)}L`;
+    return `${from}${i * dayW} ${y(-v).toFixed(1)}H${(i + 1) * dayW}${values[i + 1] > 0 ? '' : `V${y(0)}`}`;
+  }).join('');
+  // a side that takes less than a line of text has no number of its own
+  const ticks = [top, 0, -bottom].filter((t, i, all) => all.indexOf(t) === i && (t === 0 || Math.abs(y(t) - y(0)) > 12));
+  return (
+    <DayFrame
+      {...props} ticks={ticks} y={y}
+      label={`Stock of ${view.group} and orders waiting, day by day`}
+      tip={(d) => (
+        <>
+          <div className="font-semibold text-slate-900">{formatShortDay(result.days[d].iso)}</div>
+          <TipRow name="In stock" value={`${formatRounded(view.stock[d])} t`} />
+          <TipRow name="Orders waiting" value={`${formatRounded(view.waiting[d])} t`} />
+          {before && <TipRow name="Waiting before" value={`${formatRounded(before.waiting[d])} t`} />}
+          <TipRow name="Made this day" value={`${formatRounded(view.made[d])} t`} />
+          <TipRow name="Minimum stock" value={`${formatRounded(view.minStock)} t`} />
+        </>
+      )}
+    >
+      <path d={`${line(view.stock)}L${mid(view.stock.length - 1)} ${y(0)}L${mid(0)} ${y(0)}Z`} fill={gradeColor(view.group)} opacity={0.14} />
+      {view.minStock > 0 && <line x1={0} x2={result.days.length * dayW} y1={y(view.minStock)} y2={y(view.minStock)} stroke="#64748b" strokeWidth={1.5} strokeDasharray="6 4" />}
+      {view.waiting.map((v, i) => (v > 0 ? <path key={i} d={column(mid(i) - w / 2, w, y(0), y(-v))} fill={LATE} /> : null))}
+      {before && <path d={line(before.stock)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7} />}
+      <path d={line(view.stock)} fill="none" stroke={gradeColor(view.group)} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+      {before && most > 0 && <path d={steps(before.waiting)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" />}
+    </DayFrame>
+  );
+}
+
+export function StockKeys({ view, before }: { view: ProductView; before: boolean }) {
+  return (
+    <>
+      <Key color={gradeColor(view.group)} line>In stock</Key>
+      <Key color={LATE}>Orders waiting for it</Key>
+      {view.minStock > 0 && <Key color="#64748b" dashed>Minimum stock, {formatRounded(view.minStock)} t</Key>}
+      {before && <Key color={BEFORE} dashed>Before your changes</Key>}
+    </>
+  );
+}
+
+/** Tons to load per day: ready in time, or not. */
+export function DueChart(props: ChartProps & { names: Record<string, string> }) {
+  const { result, view, axis: { dayW }, height, names } = props;
+  const top = niceTop(Math.max(...view.due.map((d) => d.onTime + d.late)));
+  const y = (tons: number) => HEAD + (1 - tons / top) * (height - HEAD - FOOT);
+  const w = columnWidth(dayW);
+  return (
+    <DayFrame
+      {...props} ticks={[top, 0]} y={y}
+      label={`Orders of ${view.group} by loading date`}
+      tip={(d) => {
+        const { orders } = view.due[d];
+        return (
+          <>
+            <div className="font-semibold text-slate-900">{formatShortDay(result.days[d].iso)}: {orders.length ? `${plural(orders.length, 'order')} to load` : 'nothing to load'}</div>
+            {orders.slice(0, 6).map((o) => (
+              <TipRow key={`${o.order_no}/${o.item_no}`} name={`${names[o.material_no] ?? o.material_no}, ${formatRounded(o.open_tons)} t`}
+                value={o.status === 'late' ? `${plural(o.late_days ?? 0, 'day')} late` : o.status === 'not_covered' ? 'not covered' : 'on time'} />
+            ))}
+            {orders.length > 6 && <div>and {orders.length - 6} more</div>}
+          </>
+        );
+      }}
+    >
+      {view.due.map((d, i) => {
+        const x = (i + 0.5) * dayW - w / 2;
+        const gap = d.onTime > 0 && d.late > 0 ? 2 : 0;
+        return (
+          <g key={i}>
+            {d.onTime > 0 && <path d={column(x, w, y(0), y(d.onTime))} fill={READY} />}
+            {d.late > 0 && <path d={column(x, w, y(d.onTime) - gap, Math.min(y(d.onTime) - gap - 1, y(d.onTime + d.late)))} fill={LATE} />}
+          </g>
+        );
+      })}
+    </DayFrame>
+  );
+}
+
+export const DueKeys = () => <><Key color={READY}>Ready on time</Key><Key color={LATE}>Late or not covered</Key></>;
+
+/** Tons so far: where the orders run ahead of the supply, something ships late. */
+export function SupplyChart(props: ChartProps) {
+  const { result, view, before, axis: { dayW }, height } = props;
+  const top = niceTop(Math.max(...view.available, ...view.needed, ...(before?.available ?? [])));
+  const y = (tons: number) => HEAD + (1 - tons / top) * (height - HEAD - FOOT);
+  const steps = (values: number[]) => values.map((v, i) => `${i ? 'L' : 'M'}${i * dayW} ${y(v).toFixed(1)}H${(i + 1) * dayW}`).join('');
+  return (
+    <DayFrame
+      {...props} ticks={[top, top / 2, 0]} y={y}
+      label={`Tons of ${view.group} available and ordered so far`}
+      tip={(d) => (
+        <>
+          <div className="font-semibold text-slate-900">Up to {formatShortDay(result.days[d].iso)}</div>
+          <TipRow name="Available" value={`${formatRounded(view.available[d])} t`} />
+          <TipRow name="Ordered" value={`${formatRounded(view.needed[d])} t`} />
+          {before && <TipRow name="Available before" value={`${formatRounded(before.available[d])} t`} />}
+        </>
+      )}
+    >
+      {view.available.map((have, i) => (view.needed[i] > have
+        ? <rect key={i} x={i * dayW} width={dayW + 0.3} y={y(view.needed[i])} height={y(have) - y(view.needed[i])} fill={LATE} opacity={0.18} /> : null))}
+      {before && <path d={steps(before.available)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" />}
+      <path d={steps(view.available)} fill="none" stroke={gradeColor(view.group)} strokeWidth={2} strokeLinejoin="round" />
+      <path d={steps(view.needed)} fill="none" stroke="#0f172a" strokeWidth={2} strokeLinejoin="round" />
+    </DayFrame>
+  );
+}
+
+export function SupplyKeys({ view, before }: { view: ProductView; before: boolean }) {
+  return (
+    <>
+      <Key color={gradeColor(view.group)} line>Available: stock and output out of QC</Key>
+      <Key color="#0f172a" line>Ordered</Key>
+      {before && <Key color={BEFORE} dashed>Available before</Key>}
+    </>
+  );
+}

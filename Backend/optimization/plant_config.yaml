@@ -58,6 +58,9 @@ calendar:
 planning:
   qc_days: 5                     # finished product enters stock this many days after production
 
+butadiene:
+  tons_per_ton: 1.0              # butadiene for a ton of rubber, the same for every group (recipe, rounded)
+
 # Modeling assumptions — update this list as the client confirms things.
 assumptions:
   - VCR-412-only campaigns are allowed (client confirmed, Oct 2026)

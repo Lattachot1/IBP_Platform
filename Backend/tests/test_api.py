@@ -21,46 +21,49 @@ client = TestClient(main.app)
 
 
 # ----------------------------------------------------------------------------
-# What-if simulation (the three Capstone presets)
+# What-if simulation (the two presets of the page)
 # ----------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "payload, expected",
     [
         (
-            {"base_demand": 10000, "demand_change_pct": 0, "enable_ot": False},
+            {"base_demand": 10000, "demand_change_pct": 0},
             {
                 "forecast_demand": 10000, "lower_bound": 9500, "upper_bound": 10500,
                 "capacity_limit": 10500, "actual_produce": 10000, "shortage_qty": 0,
-                "service_level_pct": 100, "revenue_thb": 10_000_000, "extra_cost_thb": 0,
+                "service_level_pct": 100, "revenue_thb": 10_000_000,
                 "constraint_status": "Feasible / Normal Capacity",
             },
         ),
         (
-            {"base_demand": 10000, "demand_change_pct": 20, "enable_ot": False},
+            {"base_demand": 10000, "demand_change_pct": 20},
             {
                 "forecast_demand": 12000, "lower_bound": 11400, "upper_bound": 12600,
                 "capacity_limit": 10500, "actual_produce": 10500, "shortage_qty": 1500,
-                "service_level_pct": 87.5, "revenue_thb": 10_500_000, "extra_cost_thb": 0,
+                "service_level_pct": 87.5, "revenue_thb": 10_500_000,
                 "constraint_status": "Capacity Overload Bottleneck (Shortage: 1500 units)",
             },
         ),
-        (
-            {"base_demand": 10000, "demand_change_pct": 20, "enable_ot": True},
-            {
-                "forecast_demand": 12000, "lower_bound": 11400, "upper_bound": 12600,
-                "capacity_limit": 12000, "actual_produce": 12000, "shortage_qty": 0,
-                "service_level_pct": 100, "revenue_thb": 12_000_000, "extra_cost_thb": 120_000,
-                "constraint_status": "Feasible (Overtime Shift Activated)",
-            },
-        ),
     ],
-    ids=["base", "surge", "surge-with-ot"],
+    ids=["base", "surge"],
 )
-def test_simulate_capstone_presets(payload, expected):
+def test_simulate_presets(payload, expected):
     res = client.post("/api/simulate", json=payload)
     assert res.status_code == 200
     body = res.json()
     assert {key: body[key] for key in expected} == expected
+
+
+def test_there_is_no_overtime_lever():
+    # business rule: demand above the capacity limit is a shortage. A client
+    # that still sends the old switch gets the same answer as one that does not.
+    asked = {"base_demand": 10000, "demand_change_pct": 20}
+    plain = client.post("/api/simulate", json=asked).json()
+    with_switch = client.post("/api/simulate", json={**asked, "enable_ot": True}).json()
+    assert with_switch["capacity_limit"] == plain["capacity_limit"] == 10500
+    assert with_switch["shortage_qty"] == plain["shortage_qty"] == 1500
+    assert not {"enable_ot", "extra_cost_thb"} & set(with_switch)
+    assert not any("overtime" in key for key in client.get("/api/health").json()["planning_rules"])
 
 
 def test_simulate_fills_defaults():
@@ -135,7 +138,6 @@ def test_save_recomputes_figures_sent_by_the_client():
         "scenario_name": "tampered",
         "base_demand": 10000,
         "demand_change_pct": 20,
-        "enable_ot": False,
         # results a client must not be able to plant in the audit trail
         "revenue_thb": 999_999_999,
         "service_level_pct": 100,
@@ -186,6 +188,15 @@ def test_insert_stores_recomputed_values(database_mode):
     assert res.status_code == 201
     assert res.json()["scenario_id"] == 42
     assert inserted["revenue_thb"] == 10_500_000
+
+
+def test_scenario_sql_matches_the_schema():
+    # databases made before Dec 2026 still hold the overtime columns and rows:
+    # new rows leave the columns to their default, reads skip the old rows
+    columns = database._INSERT_SQL.split("(", 1)[1].split(")", 1)[0].split(",")
+    assert len(columns) == database._INSERT_SQL.count("%s") == 12
+    assert not {"EnableOT", "ExtraCostTHB"} & {c.strip() for c in columns}
+    assert "WHERE EnableOT = 0" in database._SELECT_TOP_SQL
 
 
 def test_failed_query_is_503_not_memory_seeds(database_mode):

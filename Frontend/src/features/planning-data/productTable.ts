@@ -40,6 +40,16 @@ export function figuresOf(p: Product, views: PlanningFiguresSource): ProductFigu
   return { base, adjust, onHand, inQcTons, openTons, nextDue };
 }
 
+/** Orders as the planner reads them: the open ones first, the earliest due on top; then the others, the latest on top. */
+export function byNeed(orders: SalesOrder[]): SalesOrder[] {
+  const isOpen = (order: SalesOrder) => order.status === 'open';
+  return [...orders].sort((a, b) => {
+    if (isOpen(a) !== isOpen(b)) return isOpen(a) ? -1 : 1;
+    const due = a.due_date.localeCompare(b.due_date) * (isOpen(a) ? 1 : -1);
+    return due || a.order_no.localeCompare(b.order_no) || a.item_no - b.item_no;
+  });
+}
+
 export type ProductSortColumn =
   | 'material' | 'description' | 'group' | 'min_stock' | 'stock'
   | 'adjust' | 'in_qc' | 'open_orders' | 'status';

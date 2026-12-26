@@ -10,12 +10,10 @@ export interface ScenarioResult {
   lower_bound: number;
   upper_bound: number;
   capacity_limit: number;
-  enable_ot: boolean;
   actual_produce: number;
   shortage_qty: number;
   service_level_pct: number;
   revenue_thb: number;
-  extra_cost_thb: number;
   constraint_status: string;
   model_name: string;
   created_by: string;
@@ -27,6 +25,5 @@ export interface SimulationInputs {
   scenario_name: string;
   base_demand: number;
   demand_change_pct: number;
-  enable_ot: boolean;
   created_by: string;
 }

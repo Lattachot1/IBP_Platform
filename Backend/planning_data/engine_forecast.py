@@ -8,9 +8,9 @@ upserts the rows with Source = 'engine', so:
 - re-publishing after a retrain replaces the previous engine numbers
 - months before the current one are left out (nothing to plan there)
 
-After every successful training the backend publishes on its own, but only
-with a database configured: the in-memory store holds the fictitious mock
-set, and mixing real forecasts into it would make that set meaningless.
+After every successful training the backend publishes on its own, except
+into the fictitious sample set of the in-memory mode: mixing real forecasts
+into it would make that set meaningless.
 POST /api/v1/forecasts/from-engine publishes on demand in either mode.
 """
 
@@ -101,16 +101,18 @@ def publish(engine: dict, dry_run: bool = False, today: Optional[date] = None) -
 
 
 def publish_after_training(engine: dict) -> None:
-    """Startup / retrain hook: publish in database mode; never raises."""
+    """Startup / retrain hook: publish unless the planning data is the sample set; never raises."""
     global _last
-    if not database.is_configured():
+    from planning_data import products
+
+    if not database.is_configured() and products.memory_store().source == "sample":
         _last = {"status": "skipped", "at": _now(),
-                 "reason": "in-memory mode: the mock planning data is kept as it is "
+                 "reason": "the sample planning data is kept as it is "
                            "(POST /api/v1/forecasts/from-engine publishes on demand)"}
         return
     try:
         report = publish(engine)
-        log.info("[Forecast] Published %d engine forecast rows (%s..%s) to dbo.DemandForecasts",
+        log.info("[Forecast] Published %d engine forecast rows (%s..%s) to the planning data",
                  report["rows"], report["first_month"], report["last_month"])
     except (StoreUnavailable, WriteRejected) as exc:
         _last = {"status": "failed", "at": _now(), "error": str(exc)}

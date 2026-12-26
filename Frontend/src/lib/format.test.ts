@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { clamp, formatNumber, formatRounded, signed } from './format';
+import { clamp, formatDay, formatMonth, formatNumber, formatRounded, signed } from './format';
 
 describe('formatNumber', () => {
   it('groups thousands and keeps decimals', () => {
@@ -17,6 +17,18 @@ describe('formatRounded', () => {
   it('shows missing values as a dash', () => {
     expect(formatRounded(null)).toBe('-');
     expect(formatRounded(undefined)).toBe('-');
+  });
+});
+
+describe('formatDay / formatMonth', () => {
+  it('writes the month as a word, so day and month cannot be mixed up', () => {
+    expect(formatDay('2026-12-09')).toBe('9 Dec 2026');
+    expect(formatDay('2027-01-31')).toBe('31 Jan 2027');
+  });
+
+  it('takes a month or a day of it', () => {
+    expect(formatMonth('2026-12')).toBe('Dec 2026');
+    expect(formatMonth('2027-01-01')).toBe('Jan 2027');
   });
 });
 

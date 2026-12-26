@@ -1,6 +1,6 @@
 // Response types of POST /api/v1/optimize and /api/v1/optimize/evaluate.
 // They mirror the backend (Backend/optimization/engine.py, manual.py) one
-// to one; the offline sample in samplePlan.ts uses the same shapes.
+// to one.
 
 export interface GradeMeta {
   id: string;
@@ -13,7 +13,7 @@ export interface DayPart {
   tons: number;
 }
 
-export type PairStatus = 'prod' | 'clean' | 'idle';
+export type PairStatus = 'prod' | 'clean' | 'idle' | 'stop';   // stop: a what-if plant stop
 
 export interface ReactorCell {
   id: string;
@@ -48,6 +48,7 @@ export interface CheckItem {
   level: 'ok' | 'warn' | 'conflict';
   text: string;
   days?: number[];      // evaluator only: day indexes involved
+  about?: 'demand';     // orders, stock and forecast; the others are plant rules
 }
 
 export interface Kpis {
@@ -85,6 +86,7 @@ export interface OptimizeResult {
   checks: CheckItem[];
   assumptions: string[];
   planning?: PlanningSection;   // use_planning_data only
+  disruptions?: Disruptions | null;   // what-if plant stops and butadiene limits
   product_fulfillment?: ProductFulfillRow[];   // product_demand only
 }
 
@@ -98,7 +100,28 @@ export interface ProductFulfillRow {
   shortage: number;
 }
 
-/** GET /api/v1/optimize/catalog — the groups with their active products. */
+/** GET /api/v1/optimize/catalog: the figures of plant_config.yaml a plan is edited by. */
+export interface PlantRules {
+  daily_tons: Record<string, number>;
+  min_run_days: Record<string, number>;
+  /** the grade changes that are allowed: [from, to] */
+  transitions: [string, string][];
+  /** grades that need all four reactors */
+  vcr_grades: string[];
+  vcr_min_days: number;
+  cleaning_days: number;
+  /** a reactor pair is cleaned before it has run this many days */
+  max_age_days: number;
+  qc_days: number;
+  butadiene_per_ton: number;
+}
+
+export interface Catalog {
+  groups: CatalogGroup[];
+  rules: PlantRules;
+}
+
+/** The groups with their active products. */
 export interface CatalogProduct {
   material_no: string;
   description: string;
@@ -117,6 +140,7 @@ export interface PlannedOrder {
   order_no: string;
   item_no: number;
   material_no: string;
+  ship_to?: string | null;
   open_tons: number;
   due_date: string;
   ready_date: string | null;
@@ -181,4 +205,86 @@ export interface PlanningSection {
   forecast: ForecastMonthRow[];
   warnings: string[];
   unallocated_tons?: Record<string, number>;
+}
+
+// ---- what-if changes to a plan (Backend/optimization/changes.py) ----
+
+export interface PlantStop {
+  start: string;
+  days: number;
+  /** one reactor pair; null = the whole plant */
+  pair?: 'RX1-2' | 'RX3-4' | null;
+}
+
+export interface OrderChange {
+  order_no: string;
+  item_no: number;
+  due_date?: string | null;
+  /** tons still to ship; 0 cancels the order */
+  tons?: number | null;
+}
+
+export interface NewOrder {
+  material_no: string;
+  tons: number;
+  due_date: string;
+  ship_to?: string | null;
+}
+
+export interface DemandChange {
+  pct: number;
+  /** one product group; null = all */
+  group?: string | null;
+}
+
+export interface ButadieneSupply {
+  stock_tons: number;
+  deliveries: { date: string; tons: number }[];
+  /** a kept schedule runs at full rate until the tanks are empty; otherwise butadiene is saved for what needs it most */
+  run_until_empty?: boolean;
+}
+
+export interface PlanChanges {
+  plant_stops?: PlantStop[];
+  order_changes?: OrderChange[];
+  new_orders?: NewOrder[];
+  demand?: DemandChange[];
+  qc_days?: number | null;
+  /** null = never short */
+  butadiene?: ButadieneSupply | null;
+}
+
+export interface ButadieneDay {
+  iso: string;
+  arrived: number;
+  used: number;
+  level: number;
+  short_tons: number;
+}
+
+export interface Disruptions {
+  /** rubber the plant could not make because it stood still */
+  stopped_tons: number;
+  butadiene: null | {
+    tons_per_ton: number;
+    days: ButadieneDay[];
+    /** rubber that was not made for lack of butadiene */
+    short_tons: number;
+    first_short_day: string | null;
+  };
+}
+
+/** Body of POST /api/v1/optimize; with a draft also of /optimize/evaluate. */
+export interface PlanRequest {
+  horizon_days: number;
+  start_date: string;
+  objective: string;
+  holidays: string[];
+  time_limit_s: number;
+  initial: { grade: string; remain_days: number; rx12_age: number; rx34_age: number };
+  use_planning_data: boolean;
+  monthly_product_demand?: Record<string, Record<string, number>> | null;
+  /** orders that have grown past the demand of a saved plan raise it */
+  demand_at_least_orders?: boolean;
+  changes?: PlanChanges | null;
 }

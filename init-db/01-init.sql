@@ -20,12 +20,12 @@ BEGIN
         DemandChangePct FLOAT NOT NULL,
         ForecastDemand FLOAT NOT NULL,
         CapacityLimit FLOAT NOT NULL,
-        EnableOT BIT NOT NULL DEFAULT 0,
+        EnableOT BIT NOT NULL DEFAULT 0,          -- unused: the plant has no overtime (kept for existing databases)
         ActualProduce FLOAT NOT NULL,
         ShortageQty FLOAT NOT NULL,
         ServiceLevelPct FLOAT NOT NULL,
         RevenueTHB FLOAT NOT NULL,
-        ExtraCostTHB FLOAT NOT NULL DEFAULT 0,
+        ExtraCostTHB FLOAT NOT NULL DEFAULT 0,    -- unused: was the overtime cost
         ConstraintStatus NVARCHAR(255) NOT NULL,
         CreatedBy NVARCHAR(50) NOT NULL,
         CreatedAt DATETIME NOT NULL DEFAULT GETDATE()
@@ -40,33 +40,25 @@ GO
 IF NOT EXISTS (SELECT 1 FROM dbo.Scenarios)
 BEGIN
     INSERT INTO dbo.Scenarios (
-        ScenarioName, BaseDemand, DemandChangePct, ForecastDemand, CapacityLimit, EnableOT,
-        ActualProduce, ShortageQty, ServiceLevelPct, RevenueTHB, ExtraCostTHB, ConstraintStatus, CreatedBy, CreatedAt
+        ScenarioName, BaseDemand, DemandChangePct, ForecastDemand, CapacityLimit,
+        ActualProduce, ShortageQty, ServiceLevelPct, RevenueTHB, ConstraintStatus, CreatedBy, CreatedAt
     )
     VALUES 
     (
         N'Base Plan (Normal Baseline)',
-        10000.0, 0.0, 10000.0, 10500.0, 0,
-        10000.0, 0.0, 100.0, 10000000.0, 0.0,
+        10000.0, 0.0, 10000.0, 10500.0,
+        10000.0, 0.0, 100.0, 10000000.0,
         N'Feasible / Normal Capacity',
         N'Supply Chain Lead',
         DATEADD(MINUTE, -120, GETDATE())
     ),
     (
         N'Demand Surge (+20%) - Constrained Bottleneck',
-        10000.0, 20.0, 12000.0, 10500.0, 0,
-        10500.0, 1500.0, 87.5, 10500000.0, 0.0,
+        10000.0, 20.0, 12000.0, 10500.0,
+        10500.0, 1500.0, 87.5, 10500000.0,
         N'Capacity Overload Bottleneck (+12h required)',
         N'Sales & Commercial',
         DATEADD(MINUTE, -60, GETDATE())
-    ),
-    (
-        N'Demand Surge (+20%) - With Overtime Lever',
-        10000.0, 20.0, 12000.0, 12000.0, 1,
-        12000.0, 0.0, 100.0, 12000000.0, 120000.0,
-        N'Feasible (OT Shift Activated)',
-        N'Executive Committee',
-        DATEADD(MINUTE, -15, GETDATE())
     );
 END
 GO

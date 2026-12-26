@@ -62,15 +62,14 @@ const row = (material: string) => screen.getByText(material).closest('tr') as HT
 describe('ProductMaster', () => {
   it('lists products with their group name and status', () => {
     renderMaster();
-    expect(screen.getByText(/2 active of 3 products/)).toBeTruthy();
+    expect(screen.getByText(/2 active of 3\./)).toBeTruthy();
     expect(within(row('990501')).getByText('VCR-412')).toBeTruthy();
     expect(within(row('990104')).getByText('Inactive')).toBeTruthy();
   });
 
   it('summarises the planning data in the card subtitle', () => {
     renderMaster();
-    expect(screen.getByText(/Stock is the snapshot of 2026-11-06/)).toBeTruthy();
-    expect(screen.getByText(/1 lots in QC · 1 open orders/)).toBeTruthy();
+    expect(screen.getByText(/Stock of 6 Nov 2026/)).toBeTruthy();
   });
 
   it('filters by group and hides inactive products', () => {
@@ -103,7 +102,7 @@ describe('ProductMaster', () => {
     renderMaster({ stock: { snapshot_date: '2026-11-06', loaded_at: null, loaded_by: 'sample data',
       rows: [{ material_no: '990101', on_hand_tons: 90 }],
       adjustments: [{ material_no: '990101', adjust_tons: 150, updated_at: null, updated_by: 'planner' }] } });
-    expect(screen.getByText(/1 hand adjustment active/)).toBeTruthy();
+    expect(screen.getByText(/replaces it in the plan \(1 active\)/)).toBeTruthy();
     expect(within(row('990101')).getByText('90')).toBeTruthy();       // the import stays visible
     expect(within(row('990101')).getByText('150').className).toContain('font-bold');   // the adjustment wins
   });
@@ -157,7 +156,7 @@ describe('ProductMaster', () => {
       { order_no: 'SO3', item_no: 1, material_no: '990101', tons: 50, shipped_tons: 50, open_tons: 0, due_date: '2026-11-10', status: 'closed', ship_to: null },
     ] });
     expect(within(row('990101')).getByText('300')).toBeTruthy();
-    expect(within(row('990101')).getByText(/next due 2026-11-12/)).toBeTruthy();
+    expect(within(row('990101')).getByText('next due 12 Nov 2026')).toBeTruthy();
   });
 
   it('edits an existing order item and submits only changed fields', async () => {
@@ -182,8 +181,8 @@ describe('ProductMaster', () => {
     expect(screen.getByText('L1')).toBeTruthy();
     expect(screen.getByText('SO1/1')).toBeTruthy();
     expect(screen.getByText('50629')).toBeTruthy();          // the ship-to code, not a name
-    expect(screen.getByText(/Group forecast — BR150/)).toBeTruthy();
-    expect(screen.getByText('manual (overrides engine)')).toBeTruthy();
+    expect(screen.getByText('Monthly forecast of the whole BR150 group')).toBeTruthy();
+    expect(screen.getByText('Manual, counts before the engine')).toBeTruthy();
     expect(screen.getByText(/Last change: sample data/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Details of 990101' }));
     expect(screen.queryByText('L1')).toBeNull();
@@ -244,7 +243,7 @@ describe('ProductMaster', () => {
     renderMaster({ refresh });
     fireEvent.click(screen.getByRole('button', { name: /Update from forecast engine/ }));
     const note = await screen.findByRole('status');
-    expect(note.textContent).toBe('20 engine rows for BR150, VCR412 (2026-11 to 2027-08) · 20 new, 0 updated · not a plant group: UBEPOL BR150GN');
+    expect(note.textContent).toBe('From the forecast engine: 20 monthly forecasts for BR150, VCR412, Nov 2026 to Aug 2027; 20 new, 0 updated. Not a plant group: UBEPOL BR150GN.');
     expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE_URL}/api/v1/forecasts/from-engine`);
     expect(refresh).toHaveBeenCalled();
   });
@@ -265,7 +264,7 @@ describe('ProductMaster', () => {
     renderMaster({ refresh });
     fireEvent.click(screen.getByRole('button', { name: /Update from Sale forecast/ }));
     const note = await screen.findByRole('status');
-    expect(note.textContent).toBe('14 manual rows for BR150, BR150LGN (2026-11 to 2027-12) · 14 new, 0 updated · not a plant group: BR150GN (GPS) CT');
+    expect(note.textContent).toBe('From the Sale forecast: 14 monthly forecasts for BR150, BR150LGN, Nov 2026 to Dec 2027; 14 new, 0 updated. Not a plant group: BR150GN (GPS) CT.');
     expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE_URL}/api/v1/forecasts/from-sale-forecast`);
     expect(refresh).toHaveBeenCalled();
   });
@@ -333,5 +332,6 @@ describe('ProductMaster', () => {
     fireEvent.click(within(row('990101')).getByRole('button', { name: 'Details of 990101' }));
     const cells = screen.getAllByText(/SO[12]\/1/).map((el) => el.textContent);
     expect(cells).toEqual(['SO1/1', 'SO2/1']);   // due date order, not import order
+    expect(screen.getByText('Sales orders, 2 of 2 open')).toBeTruthy();
   });
 });

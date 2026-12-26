@@ -6,8 +6,9 @@ deactivated, so orders and saved plans that name an old material still
 resolve.
 
 Store selection follows the scenario store:
-- no database configured -> in memory, pre-loaded with the fictitious
-  products of sample_data/mock/products.csv (lost on restart)
+- no database configured -> in memory (lost on restart), pre-loaded with the
+  products of the client's files (planning_data.client_files) or, without
+  them, the fictitious ones of sample_data/mock/products.csv
 - a configured database is the only store; any failure there raises
   StoreUnavailable and the API answers 503
 """
@@ -130,9 +131,10 @@ def _sorted(rows) -> List[Product]:
 # In-memory store (no database configured)
 # ----------------------------------------------------------------------------
 class MemoryProductStore:
-    def __init__(self, products=()):
+    def __init__(self, products=(), source: str = "sample"):
         self._lock = threading.Lock()
         self._rows = {p.material_no: p for p in products}
+        self.source = source            # what it was filled with: 'sample' or 'client_files'
 
     def list(self, active: Optional[bool] = None) -> List[Product]:
         with self._lock:
@@ -275,8 +277,22 @@ def memory_store() -> MemoryProductStore:
     global _memory_store
     with _memory_lock:
         if _memory_store is None:
-            _memory_store = MemoryProductStore(load_mock_products())
+            from planning_data import client_files
+
+            data = client_files.for_memory_mode()
+            if data is None:
+                _memory_store = MemoryProductStore(load_mock_products())
+            else:
+                _memory_store = MemoryProductStore(source="client_files")
+                for product in data.products:
+                    _memory_store.create(product)
         return _memory_store
+
+
+def set_memory_store(replacement: MemoryProductStore) -> None:
+    global _memory_store
+    with _memory_lock:
+        _memory_store = replacement
 
 
 def get_store():

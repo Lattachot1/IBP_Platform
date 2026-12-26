@@ -8,6 +8,9 @@ then crashed with KeyError: 'Billing Date'. The picker must instead verify
 the header, like load_billing_frame will expect it.
 """
 
+from datetime import datetime
+
+import openpyxl
 import pytest
 
 from forecasting import data
@@ -57,6 +60,31 @@ def test_raises_when_no_csv_has_the_header(data_dir):
 
     with pytest.raises(FileNotFoundError):
         data.find_source_file()
+
+
+def _billing_workbook(path, months):
+    # the client also sends the extract as Excel: note row, header, real dates
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["a note row"])
+    ws.append(BILLING_HEADER.split(","))
+    for month, tons in months:
+        ws.append([datetime(2026, month, 27), "ZP01", 400003, "UBEPOL AE150GPS", "UBEPOL BR150", tons])
+    wb.save(path)
+
+
+def test_finds_and_reads_the_excel_extract(data_dir):
+    # a companion workbook and the lock file of an open one are not the extract
+    openpyxl.Workbook().save(data_dir / "Another workbook.xlsx")
+    (data_dir / "~$Sale Billing TSL.xlsx").write_bytes(b"lock")
+    _billing_workbook(data_dir / "Sale Billing TSL.xlsx", [(7, 100.0), (8, 90.0), (9, 12.0)])
+
+    assert data.find_source_file() == data_dir / "Sale Billing TSL.xlsx"
+    frame = data.load_billing_frame()
+    assert set(frame[data.MATERIAL_COL]) == {"400003"}
+    series = data.demand_series(frame)["UBEPOL BR150"]
+    # September is the month the extract was taken in: unfinished, whatever today's date is
+    assert {str(month): tons for month, tons in series.items()} == {"2026-07": 100.0, "2026-08": 90.0}
 
 
 def test_explicit_path_and_env_win(data_dir, monkeypatch):

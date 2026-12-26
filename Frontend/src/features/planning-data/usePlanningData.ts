@@ -7,10 +7,12 @@ import { describeFailure } from '@/lib/apiClient';
 import {
   ImportRejected,
   createProduct,
+  getClientFiles,
   getForecasts,
   getQcLots,
   getSalesOrders,
   getStock,
+  importClientFiles,
   importCsv,
   listGroups,
   listProducts,
@@ -19,6 +21,8 @@ import {
   setStockAdjustment as putStockAdjustment,
 } from './api';
 import type {
+  ClientFiles,
+  ClientFilesImport,
   Forecast,
   ImportKind,
   ImportReport,
@@ -169,6 +173,58 @@ export function useCsvImport(onImported: (kind: ImportKind) => void) {
 }
 
 export type CsvImportState = ReturnType<typeof useCsvImport>;
+
+// ---------------------------------------------------------------------------
+// The client's workbooks on the backend: check (dry run) first, then import
+// ---------------------------------------------------------------------------
+export function useClientFiles(onImported: () => void) {
+  const [files, setFiles] = useState<ClientFiles | null>(null);
+  const [report, setReport] = useState<ClientFilesImport | null>(null);
+  const [busy, setBusy] = useState<'checking' | 'importing' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const read = useCallback(async () => {
+    try {
+      setFiles(await getClientFiles());
+      setError(null);
+    } catch (err) {
+      setError(describeFailure(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void read();
+  }, [read]);
+
+  const send = async (dryRun: boolean) => {
+    setBusy(dryRun ? 'checking' : 'importing');
+    try {
+      const result = await importClientFiles(dryRun);
+      setReport(result);
+      setFiles({ ...result, available: true, needed: [] });
+      setError(null);
+      if (!dryRun) onImported();
+    } catch (err) {
+      setReport(null);
+      setError(describeFailure(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return {
+    files,
+    /** result of the last check or import */
+    report,
+    busy,
+    error,
+    check: () => send(true),
+    commit: () => send(false),
+    canImport: report?.dry_run === true && busy === null,
+  };
+}
+
+export type ClientFilesState = ReturnType<typeof useClientFiles>;
 
 // ---------------------------------------------------------------------------
 // What is in the planning tables now

@@ -1,106 +1,59 @@
-'use client';
+import { GroupName } from '@/components/ui/GroupName';
+import { groupOfProduct } from '@/features/optimize/grades';
+import { formatShare } from '@/lib/format';
 
-import React, { useEffect, useState } from 'react';
-import { ShieldCheck, RefreshCw } from 'lucide-react';
-import { fetchModels, GradeModel, ModelsResponse } from '../api';
+import type { ModelsResponse } from '../api';
+import { HORIZON_MAX } from '../horizon';
+import { SHORT_MONTHS, modelFor, modelName } from '../outlook';
 
-const NAIVE = 'SeasonalNaive(m=12)';
-
-export function ModelPerformancePanel() {
-  const [data, setData] = useState<ModelsResponse | null>(null);
-  const [offline, setOffline] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchModels()
-      .then((res) => {
-        if (!cancelled) setData(res);
-      })
-      .catch(() => {
-        if (!cancelled) setOffline(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (offline || !data) return null;
-
-  const maxWape = Math.max(...data.models.map((m) => m.wape ?? 0), 0.01);
-
+/** The error of each forecast on past months, and the model that makes it. */
+export function ModelPerformancePanel({ report }: { report: ModelsResponse }) {
+  const worst = Math.max(0.01, ...report.models.flatMap((m) => [m.wape ?? 0, m.wape_long ?? 0]));
   return (
-    <section className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-      <div className="p-6 border-b border-slate-200">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="w-5 h-5 text-emerald-600" />
-          <h2 className="text-lg font-bold text-slate-800">Model Performance</h2>
-          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-            Verified on Real Data
-          </span>
-        </div>
-        <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-          Real results from the rolling-origin backtest (16 folds × 3 months) —
-          only models that beat naive become champion · MASE &lt; 1.0 = beats the seasonal benchmark
+    <section className="card overflow-hidden" aria-labelledby="forecast-accuracy">
+      <div className="px-5 pb-3 pt-4">
+        <h2 id="forecast-accuracy" className="panel-title">How good are these forecasts?</h2>
+        <p className="panel-note">
+          The average error as a share of demand, on past months the models had not seen. A trained model is only used where it beats repeating the same month of last year.
         </p>
       </div>
-
-      <details>
-        <summary className="cursor-pointer select-none px-6 py-3 text-sm font-semibold text-slate-600 hover:text-slate-800 border-t border-slate-200">
-          Backtest details — per-grade results
-        </summary>
-        <div className="p-6 pt-4 space-y-4">
-        {data.models.map((m: GradeModel) => {
-          const isNaive = m.champion === NAIVE;
-          return (
-            <div key={m.product_id} className="flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="sm:w-56 shrink-0">
-                <div className="text-sm font-bold text-slate-800 font-mono">{m.product_id}</div>
-                <div className="text-[11px] text-slate-400">
-                  {m.months} mo · {Math.round(m.avg_tons).toLocaleString('en-US')} t/mo
-                </div>
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${isNaive ? 'bg-slate-400' : 'bg-emerald-500'}`}
-                      style={{ width: `${Math.min(100, ((m.wape ?? 0) / maxWape) * 100)}%` }}
-                    />
-                  </div>
-                  <span className="text-xs font-mono font-semibold text-slate-700 w-12 text-right">
-                    {m.wape !== null ? `${(m.wape * 100).toFixed(1)}%` : '-'}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  MASE {m.mase ?? '-'} · {m.champion}
-                  {m.champion_long ? ` · months 4–12: ${m.champion_long}` : ''}
-                </div>
-              </div>
-
-              <span
-                className={`shrink-0 inline-block px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
-                  isNaive
-                    ? 'bg-slate-50 text-slate-600 border-slate-200'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                }`}
-              >
-                {isNaive ? 'Uses benchmark' : 'Beats benchmark'}
-              </span>
-            </div>
-          );
-        })}
-
-        <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-start gap-1.5">
-          <RefreshCw className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-          <span>
-            WAPE = weighted absolute percentage error (lower is more accurate) ·
-            the coverage shown is held-out from limited samples · last trained{' '}
-            {new Date(data.trained_at).toLocaleString()}
-          </span>
-        </div>
-        </div>
-      </details>
+      <div className="table-scroll">
+        <table className="data-table min-w-[720px]">
+          <thead>
+            <tr>
+              <th>Product group</th>
+              <th>Error, 1 to {SHORT_MONTHS} months ahead</th>
+              <th>Error, {SHORT_MONTHS + 1} to {HORIZON_MAX} months ahead</th>
+              <th className="num" title={`Past months that fell inside the expected range, 1 to ${SHORT_MONTHS} months ahead. It should be 80%.`}>Inside the range</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.models.map((model) => (
+              <tr key={model.product_id}>
+                <td className="font-medium text-slate-900"><GroupName group={groupOfProduct(model.product_id)} /></td>
+                {[1, SHORT_MONTHS + 1].map((ahead) => {
+                  const { name, wape } = modelFor(model, ahead);
+                  return (
+                    <td key={ahead}>
+                      <span className="flex items-center gap-2.5">
+                        <span className="h-2 w-24 shrink-0 rounded-full bg-slate-100" aria-hidden="true">
+                          <span className="block h-2 rounded-full bg-ube-600" style={{ width: `${((wape ?? 0) / worst) * 100}%` }} />
+                        </span>
+                        <span className="w-12 text-right font-medium tabular-nums text-slate-900">{formatShare(wape)}</span>
+                        <span className="text-xs text-slate-600">{modelName(name)}</span>
+                      </span>
+                    </td>
+                  );
+                })}
+                <td className="num">{formatShare(model.coverage_empirical, 0)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-600">
+        Last trained {new Date(report.trained_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.
+      </p>
     </section>
   );
 }

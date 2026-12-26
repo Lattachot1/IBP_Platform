@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import type { SalesOrder, SalesOrderChange } from '../types';
 import type { PlanningViewsState } from '../usePlanningData';
 
-const field = 'mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-slate-700';
+const field = 'field mt-1 w-full px-2 py-1.5 text-[13px]';
 
 export function SalesOrderEditor({ order, save, close }: {
   order: SalesOrder;
@@ -48,10 +48,10 @@ export function SalesOrderEditor({ order, save, close }: {
   }
 
   return (
-    <form className="mt-2 rounded-lg border border-sky-200 bg-sky-50/40 p-3 text-xs" onSubmit={(event) => void submit(event)}>
+    <form className="mt-2 rounded-lg border border-ube-200 bg-ube-50 p-3 text-xs text-slate-700" onSubmit={(event) => void submit(event)}>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-semibold text-slate-900">Edit sales order {order.order_no}/{order.item_no}</h3>
-        <span className="text-slate-500">{order.shipped_tons} t already shipped</span>
+        <h3 className="text-[13px] font-semibold text-slate-900">Edit sales order {order.order_no}/{order.item_no}</h3>
+        <span>{order.shipped_tons} t already shipped</span>
       </div>
       <fieldset className="grid grid-cols-2 gap-2 lg:grid-cols-4" disabled={saving}>
         <label>Ordered (t)
@@ -74,12 +74,8 @@ export function SalesOrderEditor({ order, save, close }: {
       </fieldset>
       {error && <p className="mt-2 text-rose-700" role="alert">{error}</p>}
       <div className="mt-3 flex justify-end gap-2">
-        <button type="button" disabled={saving} onClick={close}
-          className="rounded-md border border-slate-300 bg-white px-3 py-1.5 font-semibold disabled:opacity-50">Cancel</button>
-        <button type="submit" disabled={saving}
-          className="rounded-md bg-sky-700 px-3 py-1.5 font-semibold text-white hover:bg-sky-800 disabled:opacity-50">
-          {saving ? 'Saving…' : 'Save order'}
-        </button>
+        <button type="button" className="btn btn-sm" disabled={saving} onClick={close}>Cancel</button>
+        <button type="submit" className="btn btn-sm btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save order'}</button>
       </div>
     </form>
   );

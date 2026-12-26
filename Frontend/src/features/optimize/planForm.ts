@@ -1,8 +1,11 @@
 // Inputs of the /optimize page and the exact request body they become
 // (POST /api/v1/optimize). Pure functions - no React.
 
+import { addDays, monthOf } from '@/lib/dates';
 import { clamp } from '@/lib/format';
-import { DEMAND_DEFAULT } from './samplePlan';
+import { STALE_STOCK_DAYS } from '@/lib/stockAge';
+
+import type { PlanChanges, PlanRequest } from './types';
 
 // Bounds mirror OptimizeRequest in Backend/optimization/schemas.py so the
 // page never sends a request the backend would reject with 422.
@@ -29,6 +32,10 @@ export interface PlanForm {
   rx34Age: number;
   timeLimitS: number;
   monthlyDemand: MonthlyDemand;
+  /** the forecast was added to the orders: months that come into the plan later get theirs too */
+  withForecast: boolean;
+  /** what the plan assumes on top of the planning data, when it was made for a scenario */
+  changes: PlanChanges | null;
 }
 
 // Changeover penalty per objective (tons-equivalent per changeover day),
@@ -40,7 +47,7 @@ export const OBJECTIVES = [
 ];
 
 export const BASE_FORM: PlanForm = {
-  months: 3,
+  months: 2,             // three months of real orders need about three times the time limit below
   startDate: '',
   objective: 'maximize_fulfilled',
   holidays: [],
@@ -50,6 +57,8 @@ export const BASE_FORM: PlanForm = {
   rx34Age: 0,
   timeLimitS: 60,
   monthlyDemand: {},
+  withForecast: false,
+  changes: null,
 };
 
 export function toIso(d: Date): string {
@@ -67,6 +76,13 @@ export function nextMondayIso(): string {
   return toIso(d);
 }
 
+/** The start date the form opens with: next Monday, or the day after the
+ * stock report when that report would be too old by Monday. */
+export function defaultStartIso(stockDate: string | null): string {
+  const monday = nextMondayIso();
+  return stockDate && addDays(stockDate, STALE_STOCK_DAYS) < monday ? addDays(stockDate, 1) : monday;
+}
+
 /** The start the plan actually uses: the picked date, else the next Monday. */
 export function planStartIso(f: PlanForm): string {
   return f.startDate || nextMondayIso();
@@ -80,6 +96,11 @@ export function monthStartIso(startIso: string, count: number): string {
   return `${year + Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}-01`;
 }
 
+/** The last day of the plan: its horizon always ends on a month end. */
+export function planEndIso(f: PlanForm): string {
+  return addDays(monthStartIso(planStartIso(f), f.months), -1);
+}
+
 /** Days from `startIso` through the last day of a `months`-month span
  * (2026-11-23 + 3 months runs through 2027-01-31 = 70 days). Noon on both
  * ends keeps any timezone offset out of the arithmetic. */
@@ -87,14 +108,6 @@ export function monthHorizonDays(startIso: string, months: number): number {
   const start = Date.parse(`${startIso}T12:00:00Z`);
   const afterLastMonth = Date.parse(`${monthStartIso(startIso, months)}T12:00:00Z`);
   return Math.round((afterLastMonth - start) / 86_400_000);
-}
-
-export function scaleDemand(base: Record<string, number>, factor: number): Record<string, number> {
-  const out: Record<string, number> = {};
-  Object.entries(base).forEach(([g, v]) => {
-    out[g] = Math.round(v * factor);
-  });
-  return out;
 }
 
 export function demandMonths(f: PlanForm): string[] {
@@ -111,7 +124,7 @@ export function demandError(raw: string, floor: number): string | null {
 }
 
 /** The exact JSON body for POST /api/v1/optimize (stable key order). */
-export function buildRequest(f: PlanForm) {
+export function buildRequest(f: PlanForm): PlanRequest {
   const monthlyDemand: Record<string, Record<string, number>> = {};
   const months = demandMonths(f);
   const start = planStartIso(f);
@@ -137,61 +150,37 @@ export function buildRequest(f: PlanForm) {
     },
     use_planning_data: true,
     monthly_product_demand: monthlyDemand,
+    ...(f.changes ? { changes: f.changes } : {}),
   };
 }
 
-export interface DemoScenario {
-  form: PlanForm;
-  gradeDemand: MonthlyDemand;
-}
-
-export interface Preset {
-  id: string;
-  label: string;
-  hint: string;
-  apply: (current: PlanForm) => DemoScenario;
-}
-
-// Spread a demo scenario's horizon totals over its three calendar months.
-function demoScenario(current: PlanForm, totals = DEMAND_DEFAULT): DemoScenario {
-  const next = { ...BASE_FORM, startDate: current.startDate, holidays: current.holidays };
-  const months = demandMonths(next);
-  const gradeDemand = Object.fromEntries(months.map((month, i) => [
-    month,
-    Object.fromEntries(Object.entries(totals).map(([grade, tons]) => [
-      grade,
-      String(Math.floor(tons / months.length) + Number(i < tons % months.length)),
-    ])),
+/** The inputs a saved plan was made with, back in the form. */
+export function formFromRequest(request: PlanRequest): PlanForm {
+  const start = request.start_date;
+  const [firstYear, firstMonth] = start.split('-').map(Number);
+  const [lastYear, lastMonth] = monthOf(addDays(start, request.horizon_days - 1)).split('-').map(Number);
+  const demand = request.monthly_product_demand ?? {};
+  const withForecast = Object.values(demand).some((tons) => Object.keys(tons).length > 0);
+  const form = {
+    ...BASE_FORM,
+    months: clamp((lastYear - firstYear) * 12 + lastMonth - firstMonth + 1, MONTHS_MIN, MONTHS_MAX),
+    startDate: start,
+    objective: request.objective,
+    holidays: request.holidays,
+    initGrade: request.initial.grade,
+    remainDays: request.initial.remain_days,
+    rx12Age: request.initial.rx12_age,
+    rx34Age: request.initial.rx34_age,
+    timeLimitS: request.time_limit_s,
+    withForecast,
+    changes: request.changes ?? null,
+  };
+  // every month of the plan: one whose forecast stays below the orders is not in the request, and has nothing to add
+  const monthlyDemand = Object.fromEntries((withForecast ? demandMonths(form) : []).map((month) => [
+    month, Object.fromEntries(Object.entries(demand[month] ?? {}).map(([material, tons]) => [material, String(tons)])),
   ]));
-  return { form: next, gradeDemand };
+  return { ...form, monthlyDemand };
 }
 
-export const PRESETS: Preset[] = [
-  {
-    id: 'base',
-    label: 'Base',
-    hint: 'Demo demand, 3 months, RX1-2 at age 54',
-    apply: (c) => demoScenario(c),
-  },
-  {
-    id: 'surge',
-    label: 'Demand +20%',
-    hint: 'Every demo grade +20%',
-    apply: (c) => demoScenario(c, scaleDemand(DEMAND_DEFAULT, 1.2)),
-  },
-  {
-    id: 'vcr',
-    label: 'Heavy VCR',
-    hint: 'VCR-412 1,500 t and VCR-617 2,000 t over the plan',
-    apply: (c) => demoScenario(c, { ...DEMAND_DEFAULT, VCR412: 1500, VCR617: 2000 }),
-  },
-  {
-    id: 'clean',
-    label: 'RX1-2 near cleaning',
-    hint: 'RX1-2 already at age 58 — the 7-day cleaning is due within two days',
-    apply: (c) => {
-      const scenario = demoScenario(c);
-      return { ...scenario, form: { ...scenario.form, rx12Age: 58 } };
-    },
-  },
-];
+/** Two forms with the same key ask for the same plan, however long the search may take. */
+export const formKey = (f: PlanForm) => JSON.stringify(buildRequest({ ...f, timeLimitS: BASE_FORM.timeLimitS }));

@@ -1,6 +1,6 @@
 """
-Ingest the real billing extract (DemandModel/*.csv) into monthly demand
-series, one per product grade.
+Ingest the real billing extract (DemandModel/, .csv or .xlsx) into monthly
+demand series, one per product grade.
 
 Data rules (decided from the quality report on 2026-09-16):
 - Time basis: Billing Date - the only date present for BOTH domestic
@@ -8,8 +8,10 @@ Data rules (decided from the quality report on 2026-09-16):
 - Demand measure: QTY(ton), never revenue (revenue mixes price + FX).
 - Billing types: keep ZP01/ZP02/ZP03/ZP06 (invoices) and ZR01 (returns,
   so the series is NET demand); drop ZV01/ZV02 (void docs, zero tonnage).
-- The in-progress current month is dropped from training: it looks like a
-  demand collapse only because the month has not finished posting.
+- The month the extract was taken in - its last one - is dropped from
+  training: it looks like a demand collapse only because the month has not
+  finished posting. The calendar cannot tell: an extract of September is
+  still missing most of September when it is read in December.
 - History: Billing Date spans 2019-04..2026-09; the four pilot grades
   have complete 89-month series (2019-04..2026-08 once the in-progress
   month is dropped).
@@ -51,11 +53,11 @@ def find_source_file(path=None) -> Path:
     """Locate the billing extract.
 
     Priority: explicit path > DEMAND_DATA_PATH env > the first CSV in
-    DemandModel/ whose header carries the billing columns. The header sniff
-    matters because DemandModel/ also holds companion CSVs that are not the
-    extract (fred_*.csv downloads, product_codespec_effective.csv), and on
-    Windows the case-insensitive sort puts some of them before
-    'Sale Billing...'.
+    DemandModel/ whose header carries the billing columns > the first such
+    '*billing*.xlsx'. The header sniff matters because DemandModel/ also
+    holds companion CSVs that are not the extract (fred_*.csv downloads,
+    product_codespec_effective.csv), and on Windows the case-insensitive
+    sort puts some of them before 'Sale Billing...'.
     """
     if path:
         return Path(path)
@@ -72,20 +74,43 @@ def find_source_file(path=None) -> Path:
         # and any utf-8 companion file alike
         if DATE_COL in head:
             return candidate
+    for candidate in sorted(DATA_DIR.glob("*.xlsx")):
+        if "billing" in candidate.name.lower() and _has_billing_header(candidate):
+            return candidate
     raise FileNotFoundError(
-        f"No billing CSV found in {DATA_DIR}. Put the extract there or "
+        f"No billing extract (.csv or .xlsx) found in {DATA_DIR}. Put it there or "
         "set DEMAND_DATA_PATH."
     )
 
 
+def _has_billing_header(workbook_path: Path) -> bool:
+    """The header sits below a note row, like in the CSV extract."""
+    import openpyxl
+
+    try:
+        workbook = openpyxl.load_workbook(workbook_path, read_only=True, data_only=True)
+    except Exception:              # not a readable workbook (Excel lock files, a broken copy)
+        return False
+    try:
+        rows = workbook.worksheets[0].iter_rows(max_row=3, values_only=True)
+        return any(str(cell).strip() == DATE_COL for row in rows for cell in row)
+    finally:
+        workbook.close()
+
+
+def _read_extract(source: Path) -> pd.DataFrame:
+    # row 0 is a human note row, the header is row 1. Material numbers are
+    # codes, not numbers: read as text so a leading zero would survive
+    if source.suffix.lower() == ".xlsx":
+        return pd.read_excel(source, header=1, dtype={MATERIAL_COL: str})
+    # cp874 = Thai Excel ANSI
+    return pd.read_csv(source, header=1, encoding="cp874", low_memory=False, dtype={MATERIAL_COL: str})
+
+
 def load_billing_frame(path=None) -> pd.DataFrame:
     """Load and clean the billing extract into a frame keyed by Grade x month."""
-    source = find_source_file(path)
-    # cp874 = Thai Excel ANSI; row 0 is a human note row, header is row 1
-    # Material numbers are codes, not numbers: read as text so a leading
-    # zero would survive
-    df = pd.read_csv(source, header=1, encoding="cp874", low_memory=False, dtype={MATERIAL_COL: str})
-    df.columns = [c.strip() for c in df.columns]
+    df = _read_extract(find_source_file(path))
+    df.columns = [str(c).strip() for c in df.columns]
 
     df["_date"] = pd.to_datetime(df[DATE_COL], format="%Y/%m/%d", errors="coerce")
     df["_qty"] = pd.to_numeric(df[QTY_COL], errors="coerce").fillna(0.0)
@@ -94,10 +119,8 @@ def load_billing_frame(path=None) -> pd.DataFrame:
     df = df[~df[TYPE_COL].isin(EXCLUDED_TYPES)]
     df = df.dropna(subset=["_month"])
 
-    # Drop the in-progress current month from any training signal
-    current_month = pd.Timestamp.today().to_period("M")
-    df = df[df["_month"] < current_month]
-    return df
+    # Drop the unfinished last month from any training signal
+    return df[df["_month"] < df["_month"].max()]
 
 
 def demand_series(df: pd.DataFrame = None, level: str = LEVEL_COL) -> dict:

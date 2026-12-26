@@ -3,25 +3,76 @@
 @tailwind utilities;
 
 :root {
-  --foreground-rgb: 15, 23, 42;
-  --background-start-rgb: 248, 250, 252;
-  --background-end-rgb: 241, 245, 249;
+  /* Product group colors, by slot (GET /api/v1/optimize/catalog). A group keeps
+     its color on every page; the order is checked for color blindness, so
+     never cycle or reorder it. The *i color is the text on top. */
+  --s1: #2a78d6; --s1i: #ffffff;  /* BR150    */
+  --s2: #eb6834; --s2i: #ffffff;  /* BR150B   */
+  --s3: #1baf7a; --s3i: #0b0b0b;  /* BR360B   */
+  --s4: #eda100; --s4i: #0b0b0b;  /* VCR412   */
+  --s5: #e87ba4; --s5i: #0b0b0b;  /* VCR617   */
+  --s6: #008300; --s6i: #ffffff;  /* BR150L   */
+  --s7: #8b5cf6; --s7i: #ffffff;  /* BR150LGN */
+  --baseline: #cbd5e1;
 }
 
 body {
-  color: rgb(var(--foreground-rgb));
-  background: linear-gradient(
-      to bottom,
-      transparent,
-      rgb(var(--background-end-rgb))
-    )
-    rgb(var(--background-start-rgb));
-  min-height: 100vh;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
-@layer utilities {
-  .text-balance {
-    text-wrap: balance;
+@keyframes travel { to { stroke-dashoffset: -14; } }
+
+@media print {
+  @page { size: A4; margin: 14mm; }
+  body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+
+@layer components {
+  .card { @apply rounded-xl border border-slate-200 bg-white; }
+  .panel-title { @apply text-base font-semibold text-slate-900; }
+  .panel-note { @apply mt-0.5 max-w-3xl text-sm text-slate-600; }
+  .link { @apply font-medium text-ube-600 underline underline-offset-2 hover:text-ube-700; }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white
+      px-3.5 py-2 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50
+      focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ube-600
+      disabled:cursor-not-allowed disabled:opacity-50;
   }
+  .btn-primary { @apply border-ube-600 bg-ube-600 text-white hover:border-ube-700 hover:bg-ube-700; }
+  .btn-sm { @apply px-2.5 py-1 text-xs; }
+  .icon-btn {
+    @apply inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors
+      hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1
+      focus-visible:outline-ube-600 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:border-slate-200 disabled:hover:bg-white;
+  }
+  .field {
+    @apply rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline focus-visible:outline-2
+      focus-visible:outline-offset-1 focus-visible:outline-ube-600 disabled:bg-slate-50 disabled:text-slate-400;
+  }
+  .field-label { @apply mb-1 block text-xs text-slate-600; }
+  .chip { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium; }
+
+  /* days of a schedule without output: a stop, or no butadiene */
+  .strip-lost {
+    @apply rounded border-2 border-slate-900;
+    background: repeating-linear-gradient(135deg, rgb(255 255 255 / 0.85) 0 4px, rgb(15 23 42 / 0.55) 4px 6px);
+  }
+
+  /* a change on its way along a line of the decision map */
+  .travels { stroke-dasharray: 8 6; animation: travel 0.9s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .travels { animation: none; } }
+
+  .slider { @apply h-1.5 w-full cursor-pointer appearance-none rounded-full disabled:cursor-not-allowed disabled:opacity-50; }
+  .slider::-webkit-slider-thumb { @apply h-4 w-4 appearance-none rounded-full border-2 border-white bg-ube-600 shadow ring-1 ring-ube-600; }
+  .slider::-moz-range-thumb { @apply h-3.5 w-3.5 rounded-full border-2 border-white bg-ube-600 shadow ring-1 ring-ube-600; }
+  .slider:focus-visible { @apply outline outline-2 outline-offset-4 outline-ube-600; }
+
+  /* relative: hidden labels inside must not widen the page */
+  .table-scroll { @apply relative overflow-x-auto; }
+  .data-table { @apply w-full text-left text-sm text-slate-700; }
+  .data-table th { @apply border-y border-slate-200 bg-slate-50 px-5 py-2 text-xs font-medium text-slate-600; }
+  .data-table td { @apply border-b border-slate-100 px-5 py-2.5; }
+  .data-table tr:last-child td { @apply border-b-0; }
+  .data-table .num { @apply text-right tabular-nums; }
 }

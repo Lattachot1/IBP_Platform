@@ -23,24 +23,39 @@ The response has the same shape as the solver's so the /optimize page
 renders it with the same Gantt; `checks` carries level "conflict" for
 broken rules plus the day indexes involved so the page can highlight
 them. Rules and figures live in plant_config.yaml only.
+
+With `arrange_reactors` the cleanings and the running pair follow the
+campaigns, so a planner only has to move those.
 """
 
 from datetime import date, datetime, timedelta
 
+from optimization import changes
+from optimization.changes import PAIRS
 from optimization.engine import (
+    NO_VCR,
     SLOT_ORDER,
     WD_NAMES,
+    WORKING_DAYS,
+    _calmest_reactors,
     _display,
     _fmt_day,
     _grades_payload,
     _load_config,
     _next_monday,
+    _stop_note,
+    ages_text,
+    assumed_text,
+    campaigns_text,
+    changes_text,
+    cleanings_text,
+    demand_check,
+    grade_days,
+    vcr_text,
 )
 from optimization.sample_plan import DEMAND_DEFAULT
 from optimization.reactor import boundary_checks
 from optimization.schemas import MAX_HORIZON_DAYS
-
-PAIRS = ("RX1-2", "RX3-4")
 
 
 def _other(pair: str) -> str:
@@ -62,6 +77,14 @@ def _windows(flags, dates):
 
 def _fmt_window(w, dates):
     return "%s–%s" % (_fmt_day(dates[w[0]]), _fmt_day(dates[w[1]]))
+
+
+def _days(n) -> str:
+    return "%d day%s" % (n, "" if n == 1 else "s")
+
+
+def _more_days(n) -> str:
+    return "%d more day%s" % (n, "" if n == 1 else "s")
 
 
 def draft_from_result(res: dict) -> dict:
@@ -135,36 +158,48 @@ def evaluate(req: dict) -> dict:
     return result
 
 
-def _attach_planning(result: dict, cfg: dict, inputs) -> None:
-    """Product split + planning section for a HAND-EDITED plan built from
-    the planning data. The edited days fix each group's output per day; the
-    products share it by order share (largest remainder), then planning
-    report() recomputes stock, orders and the forecast tier against that
-    production. Raises planning_data StoreUnavailable when the store is
-    down (the API layer answers 503).
-    """
+ARRANGE_LIMIT_S = 1.0       # two months take under 0.1 s; a longer plan gets the best one found
+
+
+def _arranged_reactors(cfg: dict, campaigns: list, vcr: list, first_ages: tuple, stopped: dict, cleanings: list):
+    """Cleanings and running pairs that keep every reactor rule for these
+    campaigns, moving the given cleanings only where they have to; None when
+    the campaigns leave no such plan."""
+    H = len(vcr)
+    starts = [on and (d == 0 or not vcr[d - 1]) for d, on in enumerate(vcr)]
+    ends = [on and (d == H - 1 or not vcr[d + 1]) for d, on in enumerate(vcr)]
+    keep = tuple({int(c["start"]) for c in cleanings if c["pair"] == pair} for pair in PAIRS)
+    try:
+        rx = _calmest_reactors(cfg, vcr, starts, ends, first_ages, stopped, keep, ARRANGE_LIMIT_S)
+    except ImportError:                 # no solver on this machine
+        return None
+    if rx is None:
+        return None
+    pair_plan, running, day = [], None, 0
+    for k, (_, days) in enumerate(campaigns):
+        for offset in range(days):
+            pair = next((p for p, runs in zip(PAIRS, rx.run) if runs[day]), None) if not vcr[day] else None
+            if pair and pair != running:
+                pair_plan.append({"campaign": k, "offset": offset, "pair": pair})
+                running = pair
+            day += 1
+    return {"pair_plan": pair_plan,
+            "cleanings": [{"pair": p, "start": d} for p, days in zip(PAIRS, rx.clean_start) for d, on in enumerate(days) if on]}
+
+
+def _attach_planning(result: dict, inputs, product_tons: dict) -> None:
+    """Add the planning section (stock, orders, forecast per product) to the
+    evaluation of a plan built from the planning data."""
     from optimization import planning
 
-    grades = list(cfg["grades"].keys())
-    caps = {g: int(cfg["grades"][g]["daily_capacity_tons"]) for g in grades}
     days = result["days"]
-    H = len(days)
-    prod = [{} for _ in range(H)]
-    for d, day in enumerate(days):
-        for part in day["parts"]:
-            if part["tons"]:
-                prod[d][part["grade"]] = prod[d].get(part["grade"], 0) + int(part["tons"])
-    gi = {g: i for i, g in enumerate(grades)}
-    prod_idx = [{gi[g]: prod[d].get(g, 0) for g in grades} for d in range(H)]
-
-    plan_model = planning.attach_free(inputs, prod_idx, grades, caps)
-    dates = [date.fromisoformat(day["iso"]) for day in days]
-    section = planning.report(plan_model, lambda v: v, dates)
+    section = planning.report(planning.attach_free(inputs, product_tons),
+                              [date.fromisoformat(day["iso"]) for day in days])
     result["planning"] = section["planning"]
     planned_groups = {product.group for product in inputs.products}
-    produced = {g: sum(prod[d].get(g, 0) for d in range(H)) for g in grades}
     result["planning"]["unallocated_tons"] = {
-        g: produced[g] for g in grades if g not in planned_groups and produced[g] > 0}
+        row["grade"]: row["produced"] for row in result["fulfillment"]
+        if row["grade"] not in planned_groups and row["produced"] > 0}
     result["checks"].extend(planning.checks(result["planning"]))
     for d, alloc in enumerate(section["alloc_by_day"]):
         if alloc:
@@ -203,10 +238,13 @@ def _evaluate(cfg: dict, req: dict) -> dict:
     dates = [start + timedelta(days=i) for i in range(H)]
     blocked = [d.weekday() >= 5 or d.isoformat() in holidays for d in dates]
     plan_inputs = None
+    what_if = changes.changes_of(req)
+    stopped = changes.stopped_days(what_if, dates)
+    down = [any(flags) for flags in zip(*stopped.values())]
     if req.get("use_planning_data"):
         from optimization import planning
         qc_days = int(cfg.get("planning", {}).get("qc_days", 5))
-        plan_inputs = planning.load_inputs(grades, start, H, qc_days, req.get("monthly_product_demand"))
+        plan_inputs = planning.load_inputs(grades, start, H, qc_days, req)
         demand = planning.group_requirements(plan_inputs, grades)
 
     initial = req.get("initial") or {}
@@ -218,20 +256,8 @@ def _evaluate(cfg: dict, req: dict) -> dict:
     }
 
     # ---- expand the draft ---------------------------------------------------
-    campaigns = [(c["grade"], int(c["days"])) for c in (req.get("campaigns") or [])]
-    if not campaigns:
-        raise ValueError("at least one campaign is required")
-    for g, n in campaigns:
-        if g not in caps:
-            raise ValueError("unknown grade %r" % g)
-        if n < 1:
-            raise ValueError("every campaign needs at least one day")
-    total = sum(n for _, n in campaigns)
-    if total != H:
-        raise ValueError("campaign days add up to %d but the horizon is %d days" % (total, H))
-    mains = []
-    for g, n in campaigns:
-        mains.extend([g] * n)
+    mains = grade_days(req.get("campaigns"), caps, H)
+    campaigns = [(c["grade"], int(c["days"])) for c in req["campaigns"]]
     chg = [False] + [mains[d] != mains[d - 1] for d in range(1, H)]
     vcr = [g in vcr_grades for g in mains]
 
@@ -241,6 +267,10 @@ def _evaluate(cfg: dict, req: dict) -> dict:
 
     def conflict(text, days=()):
         conflicts.append({"level": "conflict", "text": text, "days": sorted(set(int(d) for d in days))})
+
+    if req.get("arrange_reactors"):
+        req = {**req, **(_arranged_reactors(
+            cfg, campaigns, vcr, tuple(min(age0[p], rx_max_age) for p in PAIRS), stopped, req.get("cleanings") or []) or {})}
 
     # ---- cleaning windows ---------------------------------------------------
     cl = {p: [False] * H for p in PAIRS}
@@ -253,12 +283,12 @@ def _evaluate(cfg: dict, req: dict) -> dict:
         completions[pair].add(s + clean_days - 1)
         overlap = [j for j in range(s, min(H, s + clean_days)) if cl[pair][j]]
         if overlap:
-            conflict("%s has two cleaning windows overlapping on %s" % (pair, _fmt_day(dates[overlap[0]])), overlap)
+            conflict("%s has two cleanings that overlap on %s" % (pair, _fmt_day(dates[overlap[0]])), overlap)
         for j in range(s, min(H, s + clean_days)):
             cl[pair][j] = True
     both_clean = [d for d in range(H) if cl["RX1-2"][d] and cl["RX3-4"][d]]
     if both_clean:
-        conflict("Both reactor pairs are cleaning on %s — only one pair may clean at a time"
+        conflict("Both reactor pairs are being cleaned on %s; only one can be cleaned at a time"
                  % _fmt_day(dates[both_clean[0]]), both_clean)
 
     # ---- which pair produces on BR days: follows the pair plan (anchored
@@ -295,15 +325,16 @@ def _evaluate(cfg: dict, req: dict) -> dict:
             for p in PAIRS:
                 if cl[p][d]:
                     vcr_clean_days.append((p, d))
-                else:
+                elif not down[d]:       # VCR needs all four reactors: one stopped pair stops both
                     run[p][d] = True
         else:
             p = plan_pair[d]
             o = _other(p)
-            if cl[p][d]:
-                if not cl[o][d]:
+            other_can_run = not cl[o][d] and not stopped[o][d]
+            if cl[p][d] or stopped[p][d]:
+                if other_can_run:
                     run[o][d] = True
-            elif age[p][d] + 1 > rx_max_age and not cl[o][d] and age[o][d] + 1 <= rx_max_age:
+            elif age[p][d] + 1 > rx_max_age and other_can_run and age[o][d] + 1 <= rx_max_age:
                 # the planned pair is due for cleaning — let the other pair
                 # carry the BR grade instead of breaking the age rule
                 run[o][d] = True
@@ -320,16 +351,16 @@ def _evaluate(cfg: dict, req: dict) -> dict:
         for p, d in vcr_clean_days:
             by_pair.setdefault(p, []).append(d)
         for p, ds in by_pair.items():
-            conflict("%s is cleaning during the VCR campaign (%s) — VCR needs all four reactors"
+            conflict("%s is being cleaned during the VCR campaign (%s); VCR needs all four reactors"
                      % (p, _fmt_day(dates[ds[0]])), ds)
     for p in PAIRS:
         over = [d for d in range(H) if age[p][d + 1] > rx_max_age]
         if over:
-            conflict("%s reaches age %d on %s — it must be cleaned before %d production days"
-                     % (p, age[p][over[0] + 1], _fmt_day(dates[over[0]]), rx_max_age), over)
+            conflict("%s passes %d production days without a cleaning on %s"
+                     % (p, rx_max_age, _fmt_day(dates[over[0]])), over)
         if handovers[p]:
             warns.append({"level": "warn", "days": handovers[p],
-                          "text": "%s is at its %d-day age limit from %s — %s took over the BR grades; schedule a %s cleaning"
+                          "text": "%s reaches its limit of %d production days on %s, so %s takes over; plan a cleaning of %s"
                           % (p, rx_max_age, _fmt_day(dates[handovers[p][0]]), _other(p), p)})
 
     # ---- campaigns: min-run and initial state --------------------------------
@@ -341,20 +372,21 @@ def _evaluate(cfg: dict, req: dict) -> dict:
             s = d
     first_g, first_a, first_b = camps[0]
     if remain > 0 and (first_g != g0 or (first_b - first_a + 1) < remain):
-        conflict("The plan must start with %s for %d more day(s) — that campaign still owes its min-run (initial state)"
-                 % (_display(g0), remain), range(0, min(remain, H)))
+        conflict("The plan must start with %s for %s: that campaign has not reached its shortest run"
+                 % (_display(g0), _more_days(remain)), range(0, min(remain, H)))
     short_runs = []
     for g, a, b in camps[1:]:
         length = b - a + 1
         if b < H - 1 and length < min_runs[g]:
             short_runs.append((g, a, b, length))
     for g, a, b, length in short_runs:
-        conflict("%s campaign %s runs %d day(s) — min-run is %d"
-                 % (_display(g), _fmt_window((a, b), dates), length, min_runs[g]), range(a, b + 1))
+        conflict("%s runs only %s from %s; its shortest run is %s"
+                 % (_display(g), _days(length), _fmt_day(dates[a]), _days(min_runs[g])), range(a, b + 1))
 
     # ---- transitions and calendar ------------------------------------------
     chg_list = []
     assumed_used = set()
+    off_day_changes = False
     for d in range(1, H):
         if not chg[d]:
             continue
@@ -362,51 +394,74 @@ def _evaluate(cfg: dict, req: dict) -> dict:
         label = "%s→%s" % (_display(pair[0]), _display(pair[1]))
         chg_list.append(label)
         if pair not in transitions:
-            conflict("%s on %s is not in the Allow_GradeChange table" % (label, _fmt_day(dates[d])), [d])
+            conflict("%s on %s is not an allowed grade change" % (label, _fmt_day(dates[d])), [d])
         elif pair in assumed_pairs:
             assumed_used.add(label)
         if weekdays_only and blocked[d]:
-            conflict("Grade change %s falls on a weekend/holiday (%s)" % (label, _fmt_day(dates[d])), [d])
+            off_day_changes = True
+            conflict("%s falls on a weekend or holiday (%s)" % (label, _fmt_day(dates[d])), [d])
 
     # ---- VCR campaign structure --------------------------------------------
     vcr_blocks = _windows(vcr, dates)
     vcr_days = sum(vcr)
+    before_vcr = len(conflicts)
     for a, b in vcr_blocks:
         length = b - a + 1
         if length < vcr_total_min:
             if b < H - 1:
-                conflict("VCR campaign %s is %d day(s) — VCR-412 + VCR-617 must total at least %d"
-                         % (_fmt_window((a, b), dates), length, vcr_total_min), range(a, b + 1))
+                conflict("The VCR campaign from %s runs only %s; VCR-412 and VCR-617 need at least %s together"
+                         % (_fmt_day(dates[a]), _days(length), _days(vcr_total_min)), range(a, b + 1))
         if b < H - 1 and not cl["RX3-4"][b + 1]:
-            conflict("RX3-4 must start cleaning on the first BR day after VCR", [b + 1])
+            conflict("RX3-4 must start cleaning on %s, the first BR day after VCR" % _fmt_day(dates[b + 1]), [b + 1])
         if b < H - 1 and blocked[b]:
-            conflict("VCR campaign ends on a weekend/holiday (%s) — the switch back to BR150 must land on a weekday"
+            conflict("The VCR campaign ends on a weekend or holiday (%s); the change back to BR150 needs a working day"
                      % _fmt_day(dates[b]), [b])
         if age["RX3-4"][a] > rx34_vcr_max:
-            conflict("RX3-4 age is %d on the first VCR day (%s) — must be ≤ %d; clean RX3-4 earlier"
-                     % (age["RX3-4"][a], _fmt_day(dates[a]), rx34_vcr_max), [a])
+            conflict("RX3-4 has run %s since its cleaning when VCR starts (%s); the most allowed is %d, so clean it earlier"
+                     % (_days(age["RX3-4"][a]), _fmt_day(dates[a]), rx34_vcr_max), [a])
         owed = max(0, vcr_total_min - length) if b == H - 1 else 0
         if age["RX1-2"][b + 1] + owed >= rx12_vcr_end:
-            conflict("RX1-2 age after VCR production is %d on %s with %d mandatory day(s) beyond the plan; "
-                     "age at exit must be < %d" % (age["RX1-2"][b + 1], _fmt_day(dates[b]), owed, rx12_vcr_end), [b])
+            beyond = ", with %s of VCR still to come after the plan" % _days(owed) if owed else ""
+            conflict("RX1-2 age after VCR production is %d days on %s%s; it must stay under %d"
+                     % (age["RX1-2"][b + 1], _fmt_day(dates[b]), beyond, rx12_vcr_end), [b])
+    vcr_broken = len(conflicts) > before_vcr
     warns.extend(boundary_checks(vcr, cl, vcr_total_min, clean_days))
 
     # ---- production and fulfillment ----------------------------------------
     # Normal days run at full capacity. Changeover days split the pair
-    # ceiling with no outgoing floor. Prefer the grade with the larger shortage
-    # (computed after all normal-day output, then day by day in order).
+    # ceiling with no outgoing floor: with the planning data the split serves
+    # the orders best (optimization/allocation.py), otherwise it prefers the
+    # grade with the larger shortage (computed after all normal-day output,
+    # then day by day in order).
     available = [
         (run["RX1-2"][d] and run["RX3-4"][d]) if vcr[d] else (run["RX1-2"][d] or run["RX3-4"][d])
         for d in range(H)
     ]
     produced = {g: 0 for g in grades}
+    shortage = None
     day_parts = [None] * H
-    for d in range(H):
+    if plan_inputs is not None:
+        from optimization import allocation, planning
+        per_ton = float(cfg["butadiene"]["tons_per_ton"])
+        outputs = allocation.day_outputs(mains, available, caps, transitions)
+        supply, reachable = changes.rubber_supply(what_if, dates, per_ton), outputs
+        if supply is not None and what_if.butadiene.run_until_empty:
+            reachable, supply = allocation.cut_to_supply(outputs, supply), None
+        group_tons, product_tons = allocation.allocate(plan_inputs, reachable, supply)
+        disruptions = changes.disruption_report(
+            what_if, dates, per_ton, stopped, allocation.day_outputs(mains, [True] * H, caps, transitions),
+            outputs, [sum(tons.values()) for tons in group_tons])
+        for d, tons in enumerate(group_tons):
+            day_parts[d] = [{"grade": g, "tons": t} for g, t in tons.items()]
+            for g, t in tons.items():
+                produced[g] += t
+        shortage = planning.group_shortages(plan_inputs, grades, product_tons)
+    for d in range(H if plan_inputs is None else 0):
         if not chg[d]:
             tons = caps[mains[d]] if available[d] else 0
             day_parts[d] = [{"grade": mains[d], "tons": tons}]
             produced[mains[d]] += tons
-    for d in range(1, H):
+    for d in range(1, H if plan_inputs is None else 0):
         if not chg[d]:
             continue
         f, t = mains[d - 1], mains[d]
@@ -441,7 +496,9 @@ def _evaluate(cfg: dict, req: dict) -> dict:
                 parts = [p for p in parts if p["tons"] > 0] or [{"grade": cur_g, "tons": 0}]
         else:
             cap = None
-        if not available[d]:
+        if down[d]:
+            notes.append(_stop_note(stopped, d))
+        elif not available[d]:
             notes.append("No reactor pair available — no output credited")
         if vcr[d] and (d == 0 or not vcr[d - 1]):
             notes.append("VCR campaign starts")
@@ -450,8 +507,7 @@ def _evaluate(cfg: dict, req: dict) -> dict:
         for p, key in (("RX1-2", "RX1-2"), ("RX3-4", "RX3-4")):
             if cl[p][d] and (d == 0 or not cl[p][d - 1]):
                 notes.append("%s cleaning starts (%d days)" % (key, clean_days))
-        p1s = "prod" if run["RX1-2"][d] else ("clean" if cl["RX1-2"][d] else "idle")
-        p2s = "prod" if run["RX3-4"][d] else ("clean" if cl["RX3-4"][d] else "idle")
+        p1s, p2s = ("prod" if run[p][d] else "clean" if cl[p][d] else "stop" if stopped[p][d] else "idle" for p in PAIRS)
         parts_prod = parts if available[d] else []
         if d in conflict_days:
             notes.append("⚠ " + " · ".join(conflict_days[d]))
@@ -471,7 +527,8 @@ def _evaluate(cfg: dict, req: dict) -> dict:
                 "status": (p1s, p2s)[pi],
                 "parts": parts_prod if (p1s, p2s)[pi] == "prod" else [],
             } for rid, pi in [("RX1", 0), ("RX2", 0), ("RX3", 1), ("RX4", 1)]],
-            "rx": "RX1-4" if vcr[d] else ("RX1-2" if run["RX1-2"][d] else ("RX3-4" if run["RX3-4"][d] else "—")),
+            "rx": ("RX1-4" if run["RX1-2"][d] and run["RX3-4"][d] else "RX1-2" if run["RX1-2"][d]
+                   else "RX3-4" if run["RX3-4"][d] else "—"),
             "note": " · ".join(notes),
             "conflict": d in conflict_days,
         })
@@ -484,40 +541,33 @@ def _evaluate(cfg: dict, req: dict) -> dict:
             "slot": SLOT_ORDER.index(g) + 1 if g in SLOT_ORDER else len(grades) + 1,
             "produced": produced[g],
             "demand": demand[g],
-            "shortage": max(0, demand[g] - produced[g]),
+            "shortage": shortage[g] if shortage is not None else max(0, demand[g] - produced[g]),
         })
 
     # ---- report ---------------------------------------------------------------
     if chg_list:
-        bad = {c["text"] for c in conflicts if "Allow_GradeChange" in c["text"]}
-        if not bad:
-            oks.append({"level": "ok", "text": "%d changeovers, all in the Allow_GradeChange table: %s"
-                        % (len(chg_list), ", ".join(chg_list))})
+        if all((mains[d - 1], mains[d]) in transitions for d in range(1, H) if chg[d]):
+            oks.append({"level": "ok", "text": changes_text(chg_list)})
     else:
-        oks.append({"level": "ok", "text": "No changeover in this plan"})
-    oks.append({"level": "ok", "text": "Campaigns: " + " · ".join(
-        "%s %dd (min %d)" % (_display(g), b - a + 1, min_runs[g]) for g, a, b in camps)})
-    if vcr_days:
-        oks.append({"level": "ok", "text": "VCR: %d day(s) across %d campaign(s) (≥ %d required) · RX3-4 age at start: %s · RX1-2 age at end: %s"
-                    % (vcr_days, len(vcr_blocks), vcr_total_min,
-                       [age["RX3-4"][a] for a, _ in vcr_blocks], [age["RX1-2"][b + 1] for _, b in vcr_blocks if b < H - 1])})
-    else:
-        oks.append({"level": "ok", "text": "No VCR campaign scheduled — age gates not triggered"})
-    oks.append({"level": "ok", "text": "Cleanings — RX1-2: %s · RX3-4: %s" % (
-        " and ".join(_fmt_window(w, dates) for w in _windows(cl["RX1-2"], dates)) or "none",
-        " and ".join(_fmt_window(w, dates) for w in _windows(cl["RX3-4"], dates)) or "none")})
-    oks.append({"level": "ok", "text": "RX1-2 max age in plan: %d days (≤ %d) · RX3-4 max age: %d"
-                % (max(age["RX1-2"]), rx_max_age, max(age["RX3-4"]))})
-    if any(chg) and not any("weekend/holiday" in c["text"] and "Grade change" in c["text"] for c in conflicts):
-        oks.append({"level": "ok", "text": "All grade switches fall on weekdays, none on holidays"})
+        oks.append({"level": "ok", "text": changes_text([])})
+    # a rule that is broken is already named above
+    if not short_runs:
+        oks.append({"level": "ok", "text": campaigns_text((g, b - a + 1, min_runs[g]) for g, a, b in camps)})
+    if not vcr_days:
+        oks.append({"level": "ok", "text": NO_VCR})
+    elif not vcr_broken:
+        oks.append({"level": "ok", "text": vcr_text(
+            vcr_days, len(vcr_blocks), vcr_total_min, [age["RX3-4"][a] for a, _ in vcr_blocks], rx34_vcr_max,
+            [age["RX1-2"][b + 1] for _, b in vcr_blocks if b < H - 1], rx12_vcr_end - 1)})
+    oks.append({"level": "ok", "text": cleanings_text(*([_fmt_window(w, dates) for w in _windows(cl[p], dates)] for p in PAIRS))})
+    if max(age["RX1-2"]) <= rx_max_age:
+        oks.append({"level": "ok", "text": ages_text(max(age["RX1-2"]), rx_max_age, max(age["RX3-4"]))})
+    if any(chg) and not off_day_changes:
+        oks.append({"level": "ok", "text": WORKING_DAYS})
     if assumed_used:
-        warns.append({"level": "warn", "text": "Assumed −5 t losses applied to: %s" % ", ".join(sorted(assumed_used))})
-    short_rows = [r for r in fulfillment if r["shortage"] > 0]
-    if short_rows:
-        warns.append({"level": "warn", "text": "Demand not fully met: "
-                      + ", ".join("%s short %d t" % (r["disp"], r["shortage"]) for r in short_rows)})
-    else:
-        oks.append({"level": "ok", "text": "Demand fully met for all grades"})
+        warns.append({"level": "warn", "text": assumed_text(assumed_used)})
+    met = demand_check(fulfillment)
+    (oks if met["level"] == "ok" else warns).append(met)
 
     pair_notes = {}
     for p in PAIRS:
@@ -527,7 +577,7 @@ def _evaluate(cfg: dict, req: dict) -> dict:
 
     total_tons = sum(produced.values())
     total_demand = sum(demand.values())
-    met = sum(min(produced[g], demand[g]) for g in grades)
+    met = sum(max(0, r["demand"] - r["shortage"]) for r in fulfillment)
     n_conf = len(conflicts)
     kpis = {
         "status": "Manual · no rule conflicts" if n_conf == 0 else "Manual · %d rule conflict%s" % (n_conf, "" if n_conf == 1 else "s"),
@@ -555,5 +605,7 @@ def _evaluate(cfg: dict, req: dict) -> dict:
         "assumptions": cfg.get("assumptions") or [],
     }
     if plan_inputs is not None:
-        _attach_planning(result, cfg, plan_inputs)
+        _attach_planning(result, plan_inputs, product_tons)
+        result["disruptions"] = disruptions
+        result["checks"].extend(changes.checks(disruptions))
     return result

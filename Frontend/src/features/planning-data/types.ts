@@ -124,6 +124,38 @@ export interface SaleForecastReport {
   updated: number;
 }
 
+/** What the client's workbooks in DemandModel/ hold as planning data. */
+export interface ClientFilesSummary {
+  snapshot_date: string;
+  files: { name: string; modified: string }[];
+  products: number;
+  stock_tons: number;
+  qc_lots: number;
+  qc_tons: number;
+  orders: number;
+  open_orders: number;
+  open_tons: number;
+  forecast_rows: number;
+  /** rows that did not become planning data, per reason */
+  left_out: { area: string; reason: string; rows: number; tons: number; examples: string[] }[];
+}
+
+/** GET /api/v1/client-files */
+export type ClientFiles =
+  | { available: false; needed: string[] }
+  | ({ available: true; needed: string[] } & ClientFilesSummary);
+
+/** POST /api/v1/client-files/import */
+export interface ClientFilesImport extends ClientFilesSummary {
+  dry_run: boolean;
+  changes: {
+    products_added: number;
+    lots_released: number;
+    items_cancelled: number;
+    open_orders_not_in_file: number;
+  };
+}
+
 export interface Forecast {
   group_code: string;
   forecast_month: string;

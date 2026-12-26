@@ -1,20 +1,22 @@
 import type { Metadata } from 'next';
+
+import { AppShell } from '@/components/AppShell';
+
 import './globals.css';
+import { Providers } from './providers';
 
 export const metadata: Metadata = {
-  title: 'UBE IBP Platform | One Platform, One Data, One Plan',
-  description: 'AI-Driven Integrated Business Planning (IBP) Simulation Platform for UBE Chemicals (Asia) PCL',
+  title: 'UBE IBP Platform',
+  description: 'Integrated business planning for the synthetic rubber plant: orders, stock, demand and price forecasts, production plan and deliveries',
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="th">
-      <body className="antialiased min-h-screen bg-slate-50 text-slate-900 selection:bg-blue-500 selection:text-white">
-        {children}
+    <html lang="en">
+      <body className="min-h-screen bg-slate-50 text-slate-900 antialiased print:bg-white">
+        <Providers>
+          <AppShell>{children}</AppShell>
+        </Providers>
       </body>
     </html>
   );

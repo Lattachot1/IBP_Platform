@@ -1,191 +1,279 @@
-# AI-Driven Integrated Business Planning (IBP) Simulation Platform
+# AI-Driven Integrated Business Planning (IBP) Platform
 **Client:** UBE Chemicals (Asia) PCL  
 **Theme:** "One Platform, One Data, One Plan"  
 **Topic:** Capstone 2026 - Topic 45 | **Team:** CALTLAPSE
 
 ---
 
-## 📌 ภาพรวมระบบ (System Overview)
+## ภาพรวมระบบ (System Overview)
 
-แพลตฟอร์มต้นแบบ (Proof of Concept - PoC) สำหรับระบบ **AI-Driven Integrated Business Planning (IBP)** ออกแบบขึ้นเพื่อแก้ปัญหาการวางแผนแยกส่วนในไฟล์ Excel ของแต่ละแผนก (Sales, Supply Chain, Production, Procurement, Finance) โดยจำลองผลกระทบแบบบูรณาการ (**What-if Scenario Simulation**) ในรอบการตัดสินใจเดียว:
+แพลตฟอร์มต้นแบบ (PoC) สำหรับวางแผนโรงงานยางสังเคราะห์ แทนการที่ Sales, Supply Chain, Production, Procurement และ Finance ต่างคนต่างวางแผนใน Excel ของตัวเอง ทุกหน้าใช้ข้อมูลชุดเดียวกัน แผนผลิตปัจจุบันแผนเดียวกัน และ scenario เดียวกัน
 
-1. **Demand Propagation:** เมื่อ Demand คาดการณ์เปลี่ยนแปลง ระบบคำนวณ Point Forecast พร้อม Confidence Interval (ช่วงความเชื่อมั่น ±5%) ทันที
-2. **Constraint & Capacity Evaluation:** คำนวณขีดจำกัดกำลังการผลิต (Normal Capacity 10,500 units) ประเมินคอขวดและปริมาณสินค้าขาดสต็อก (Shortage / Stock-out)
-3. **Decision Levers (Overtime - OT):** ประเมิน Trade-off การเปิดกะล่วงเวลา (+1,500 units capacity, +120,000 THB incremental cost) เพื่อกู้คืน Service Level ให้ลูกค้า
-4. **Financial Translation:** แปลงผลกระทบเข้าสู่ตัวเลขทางการเงินทันที (Supported Sales Revenue และ Extra OT Cost)
-5. **Scenario Versioning & Audit Trail:** บันทึกประวัติและเปรียบเทียบ Scenario ในระบบฐานข้อมูล เพื่อการตัดสินใจแบบ Single Source of Truth
+1. **ข้อมูล:** สินค้า สต็อก lot ที่รอ QC order และ forecast รายเดือน จากไฟล์ของลูกค้า ไฟล์ CSV หรือฐานข้อมูล
+2. **พยากรณ์:** ความต้องการราย product group, ราคา butadiene (วัตถุดิบหลัก) และราคาขาย พร้อมช่วงที่น่าจะเป็น
+3. **แผนผลิต:** ตัวจัดตาราง (CP-SAT) หาแผนที่ส่ง order ทันที่สุดภายใต้กฎของโรงงาน แล้วผู้วางแผนแก้ต่อบน Gantt ได้ โดยเห็นผลกระทบระหว่างที่แก้
+4. **What-if:** เทียบ "ทำตามแผนเดิม" กับ "วางแผนใหม่" เมื่อโรงงานหยุด butadiene มาช้า ลูกค้าเลื่อนหรือเพิ่ม order QC ช้าลง เรือช้าลง หรือความต้องการกับราคาเปลี่ยน
 
----
+> โรงงานไม่มี overtime (OT) ระบบจึงไม่มีตัวเลือกหรือกำลังการผลิตส่วนนี้
 
-## 🏗 โครงสร้างโปรเจกต์ (Monorepo Directory Layout)
+### หน้าเว็บ (Pages)
 
-```
-IBP_Platform/
-├── docker-compose.yml             # Full-stack Docker orchestration (MS SQL, db-init, Backend, Frontend)
-├── .env.example                   # ตัวอย่างค่า .env (รหัสผ่าน DB, port) — copy เป็น .env
-├── README.md                      # คู่มือระบบและคำสั่งเริ่มต้น
-├── .github/workflows/ci.yml       # CI: lint, type check, tests, build, docker build ทุก PR
-├── init-db/
-│   ├── 01-init.sql                # T-SQL Script สร้าง Database IBP_DB, Scenarios Table และ Seed Data
-│   ├── 02-app-login.sql           # Login ibp_app (อ่าน/เขียน IBP_DB เท่านั้น) ที่ backend ใช้
-│   └── 03-planning.sql            # ตารางวางแผนระดับ product: Products, StockSnapshots, QcLots, SalesOrders, DemandForecasts
-├── Backend/                       # Unified Python Backend (FastAPI)
-│   ├── Dockerfile                 # Python 3.12-slim container image
-│   ├── requirements.txt           # runtime dependencies (requirements-dev.txt = + pytest)
-│   ├── main.py                    # สร้าง app: CORS, 422 handler, startup, include routers
-│   ├── api/                       # REST endpoints แยกตามกลุ่ม
-│   │   ├── health.py              # GET /api/health
-│   │   ├── scenarios.py           # /api/simulate, /api/scenarios (+ /save)
-│   │   ├── forecast.py            # /api/v1/models, history, forecast, retrain, forecasts/from-engine (+ engine state)
-│   │   ├── optimize.py            # /api/v1/optimize (+ /evaluate, /catalog)
-│   │   ├── products.py            # /api/v1/products (product master: list, create, edit, deactivate)
-│   │   └── planning.py            # /api/v1/imports/* (CSV) + อ่าน stock, qc-lots, sales-orders, forecasts
-│   ├── simulation.py              # กฎ What-if (capacity/OT/revenue), Scenario models, in-memory store
-│   ├── planning_data/             # ข้อมูลวางแผนระดับ product: products.py, imports.py (อ่าน CSV + รายงานแถวที่ผิด), store.py (DB/in-memory), seed.py, engine_forecast.py (forecast engine → DemandForecasts)
-│   ├── sample_data/               # ข้อมูลสมมติ (mock) รูปแบบเดียวกับ export จาก SAP — ไม่ใช่ข้อมูลลูกค้า
-│   ├── database.py                # MS SQL Access Layer (pymssql) — DB ล่มตอบ 503 ไม่แอบเก็บใน RAM
-│   ├── forecasting/               # Demand forecasting engine (data, models, backtest, service)
-│   ├── optimization/              # Production Schedule Optimizer: engine.py (CP-SAT) + planning.py (product level) + manual.py (rule check for hand-edited plans) + plant_config.yaml
-│   └── tests/                     # pytest (API, database mode, forecast state, optimizer selftest, products)
-└── Frontend/
-    ├── Dockerfile                 # Multi-stage Next.js standalone container
-    ├── package.json               # Next.js 14, React 18, Tailwind CSS, Lucide React, Vitest
-    ├── tsconfig.json
-    ├── tailwind.config.js
-    ├── next.config.mjs            # Standalone output configuration
-    └── src/
-        ├── app/                   # routing เท่านั้น — แต่ละหน้าแค่ประกอบ component
-        │   ├── layout.tsx         # Enterprise theme layout
-        │   ├── page.tsx           # Executive Dashboard & What-if Simulator
-        │   ├── optimize/          # Production Optimization page (/optimize)
-        │   ├── planning-data/     # Planning Data page (/planning-data): product master, CSV import, ข้อมูลในระบบ
-        │   └── globals.css        # Tailwind styling & animations
-        ├── features/              # โค้ดแยกตาม feature: hook (state + API) + components + tests
-        │   ├── simulation/        # What-if dashboard
-        │   ├── forecast/          # AI demand forecast panels
-        │   ├── optimize/          # Gantt แผนผลิตรายวัน, hand-edit mode, plan form
-        │   └── planning-data/     # product master, CSV import (ตรวจก่อนแล้วค่อย import), ตารางข้อมูลวางแผน
-        └── lib/                   # apiClient (base URL, timeout, errors), apiError, format
-```
+| เมนู | หน้า | ใช้ทำอะไร |
+| :--- | :--- | :--- |
+| Decide | **Executive cockpit** `/` | สถานะของแผนปัจจุบัน สิ่งที่อาจทำให้แผนเสีย และเรื่องที่ต้องตัดสินใจ ปุ่ม **Present** ใช้นำเสนอในห้องประชุม ปุ่ม **Board brief** พิมพ์หรือเก็บเป็น PDF |
+| | **Scenario studio** `/scenarios` | เปลี่ยนเงื่อนไขทีละข้อหรือหลายข้อพร้อมกัน เห็นผลต่อแผนปัจจุบันทันที แล้วกด **Make a new plan** เพื่อดูว่าวางแผนใหม่ช่วยได้เท่าไร |
+| | **Decision map** `/decision-map` | แต่ละส่วนของแผนขึ้นต่อกันอย่างไร การเปลี่ยนหนึ่งจุดส่งผลไปถึงไหน และปัจจัยไหนกระทบแผนมากที่สุด |
+| Plan | **Orders and stock** `/orders` | order ไหนส่งได้จากสต็อกหรือ lot ที่รอ QC อะไรยังต้องผลิต และต้องเสร็จเมื่อไร |
+| | **Production plan** `/optimize` | สร้างแผน แก้บน Gantt ดู order สต็อก ผลผลิต และกฎโรงงาน แล้วบันทึกเป็นแผนปัจจุบัน |
+| | **Logistics globe** `/logistics` | order อยู่ที่ไหนในแต่ละวัน และเกิดอะไรขึ้นเมื่อเรือ วัตถุดิบ หรือ order มาไม่ตรงเวลา |
+| Forecast | **Demand** `/forecast` | ความต้องการรายเดือนจากโมเดล เทียบกับ order และ forecast ที่แผนใช้ พร้อมความแม่นยำของโมเดล |
+| | **Prices** `/prices` | ราคา butadiene ราคาขาย และส่วนต่างต่อตัน ในกรณีราคาต่ำ กลาง และสูง |
+| Data | **Planning data** `/planning-data` | ดูและแก้สินค้า order และ forecast, import ไฟล์ของลูกค้าหรือ CSV |
+
+`/simulator` คือหน้า What-if เดิมที่ใช้ตัวเลขสมมติ ยังเปิดได้แต่ไม่อยู่ในเมนูแล้ว
+
+### เริ่มใช้ครั้งแรก
+
+1. เปิด **Planning data** ดูว่ามีสินค้า สต็อก order และ forecast ครบ
+2. เปิด **Production plan** กด **Make the plan** แล้วกด **Save plan** โดยเลือก *Make it the current plan*
+3. หน้าอื่นจะใช้แผนนี้ ตัวเลขคำนวณใหม่จากสต็อกและ order ล่าสุดทุกครั้งที่เปิด
+
+**แก้แผนบน Gantt:** ลากขอบ campaign เพื่อยืดหรือหด, ลากทั้งแท่งเพื่อย้ายที่, คลิกเพื่อเปลี่ยน grade เพิ่ม หรือลบ (มีปุ่มลัดบนคีย์บอร์ด, undo และ redo) ระหว่างแก้ ระบบบอกว่าส่งทันกี่ order และผิดกฎข้อไหน พร้อมวางช่วงล้าง reactor ให้เอง
 
 ---
 
-## 🚀 คู่มือการรันระบบ (Quickstart Guide)
+## การรันระบบ (Quickstart)
 
-### วิธีที่ 1: รัน Frontend & Backend ทันที (Standalone Mode - ไม่ต้องใช้ DB หรือ Docker)
+### วิธีที่ 1: Standalone (ไม่ต้องใช้ฐานข้อมูลหรือ Docker)
 
-ถ้าไม่ได้ตั้งค่าฐานข้อมูล Backend จะเก็บ scenario ไว้ใน **In-Memory Store** (หายเมื่อ restart backend) จึงรันและทดสอบบนเครื่องได้ทันที ตัวเลขทุกตัวบนหน้าเว็บคำนวณโดย Backend เท่านั้น:
-
-#### 1.1 รัน Frontend (Next.js - Port 3000)
-```powershell
-cd Frontend
-# ติดตั้ง dependencies (หากยังไม่ได้รัน)
-npm install
-
-# รัน Development Server
-npm run dev
-```
-เปิดบราวเซอร์ที่: **`http://localhost:3000`**  
-*(หมายเหตุ: ต้องเปิด Backend ด้วย — ถ้า Backend ไม่ทำงาน หน้า Dashboard จะแจ้งว่า offline และไม่ให้ run/save simulation แทนการคำนวณเองในเบราว์เซอร์ กฎการวางแผนจึงมีที่เดียวคือ Backend)*
-
-#### 1.2 รัน Backend Service (Port 8080)
+**Backend (port 8080)** ใช้ Python 3.12
 ```powershell
 cd Backend
 pip install -r requirements.txt
 python main.py
 ```
-Backend จะเริ่มทำงานที่ **`http://localhost:8080`**
-*(หากไม่ได้ตั้งค่าฐานข้อมูล ระบบจะใช้ In-Memory Store — ถ้าตั้งค่า DB ไว้แต่ DB ล่ม API จะตอบ 503 แทนการแอบเก็บไว้ใน RAM)*
 
-#### 1.3 Forecasting Engine (รวมอยู่ใน Backend แล้ว)
-Forecasting Engine เดิม (model-service, Port 5000) ถูกรวมเข้ากับ Backend เป็นบริการ Python บริการเดียว
-ดู Swagger docs ได้ที่ **`http://localhost:8080/docs`**
+**Frontend (port 3000)** ใช้ Node 22
+```powershell
+cd Frontend
+npm install
+npm run dev
+```
 
----
+เปิด **`http://localhost:3000`** (API docs: `http://localhost:8080/docs`) ต้องเปิด backend ไว้ด้วย เพราะกฎการวางแผนอยู่ที่ backend ที่เดียว
 
-### วิธีที่ 2: Deploy ด้วย Docker Compose (Full Stack with MS SQL Server)
+ในโหมดนี้ข้อมูลวางแผนอยู่ใน memory และอ่านใหม่ทุกครั้งที่ start:
 
-เมื่อเปิดใช้งาน Docker Desktop บนเครื่องของคุณ:
+- **มีไฟล์ของลูกค้าใน `DemandModel/`:** ใช้ข้อมูลจริง
+- **ไม่มีไฟล์:** ใช้ข้อมูลสมมติจาก [Backend/sample_data](Backend/sample_data/README.md) ตั้ง `IBP_SAMPLE_DATA=1` เพื่อบังคับใช้ข้อมูลสมมติได้
+- แผนที่บันทึกเก็บใน `Backend/.local-store/` จึงไม่หายเมื่อ restart
 
-1. สร้างไฟล์ `.env` จากตัวอย่าง แล้วตั้งรหัสผ่านของตัวเอง (ไฟล์ `.env` ถูก gitignore ไว้ ห้าม commit):
+| ไฟล์ใน `DemandModel/` | ใช้ทำอะไร |
+| :--- | :--- |
+| `Master_Product_TSL.xlsx` และ `SQL_IBP.xlsx` | สินค้า สต็อก lot ที่รอ QC และ order (ต้องมีทั้งสองไฟล์) |
+| `Product Status*.xlsx` | Sale forecast รายเดือน |
+| ไฟล์ billing (`.csv` หรือ `*billing*.xlsx`) | พยากรณ์ความต้องการและราคาขาย, เส้นทางขนส่ง |
+| `*price_history*.xlsx` หรือ `.csv` | พยากรณ์ราคา butadiene |
+
+> `DemandModel/` และ `Constraint/` เป็นข้อมูลจริงของลูกค้าและถูก gitignore ไว้ ห้าม commit และห้ามใส่ชื่อลูกค้า ราคา หรือปริมาณจริงในโค้ด เทสต์ หรือเอกสาร
+
+พยากรณ์เทรนใน background ตอนเปิดครั้งแรก ใช้เวลาหลายนาที หน้าอื่นใช้งานได้ระหว่างนั้น ผลเก็บใน `Backend/.forecast-cache/` และเทรนใหม่เมื่อไฟล์เปลี่ยน ถ้าไม่มีไฟล์ที่ต้องใช้ หน้าพยากรณ์จะบอกว่าขาดอะไร ส่วนอื่นยังทำงานปกติ
+
+### วิธีที่ 2: Docker Compose (มี MS SQL Server)
+
+1. สร้าง `.env` จากตัวอย่างแล้วตั้งรหัสผ่านของตัวเอง (`.env` ถูก gitignore ห้าม commit)
    ```bash
    cp .env.example .env
    ```
-2. (ถ้ามี) วางข้อมูล billing ของลูกค้าไว้ที่ `DemandModel/` — Docker จะ mount เข้า backend แบบอ่านอย่างเดียว ไม่ฝังลงใน image ถ้าไม่มี ระบบยังรันได้แต่ Forecast API จะตอบ 503
-3. รันทุกเซอร์วิสด้วยคำสั่งเดียว (ครั้งแรกใช้เวลานาน: ดาวน์โหลด image และเทรนโมเดลตอน start หลายนาที):
+2. (ถ้ามี) วางไฟล์ของลูกค้าใน `DemandModel/` ระบบ mount แบบอ่านอย่างเดียว ไม่ฝังลงใน image
+3. รันทุก service (ครั้งแรกนาน เพราะต้องดาวน์โหลด image)
    ```bash
    docker compose up -d --build
    ```
+4. ฐานข้อมูลใหม่ยังไม่มีสินค้า ให้โหลดที่หน้า **Planning data** ส่วน *Client files* (กด **Check files** แล้ว **Import**) ถ้าไม่มีไฟล์ของลูกค้า ใช้สินค้าสมมติแทนได้
+   ```bash
+   docker compose exec backend python -m planning_data.seed --source mock
+   ```
+   สคริปต์นี้เพิ่มเฉพาะสินค้าที่ยังไม่มี ไม่ทับค่าที่ผู้วางแผนแก้ไว้ (`--dry-run` ดูจำนวนก่อน, `--source codespec` ใช้รายการสินค้าของทีมใน `DemandModel/product_codespec_effective.csv`)
 
-**Services ที่จะถูกเปิดใช้งาน:**
-- **Frontend Dashboard:** `http://localhost:3000`
-- **Python Backend API (รวม Forecasting Engine):** `http://localhost:8080` (Swagger docs ที่ `http://localhost:8080/docs`) — เปลี่ยน port ได้ด้วย `BACKEND_PORT` ใน `.env`
-- **MS SQL Server 2022:** `127.0.0.1:1433` (เปิดเฉพาะเครื่องนี้), Database: `IBP_DB`
-  - `db-init` สร้าง schema + seed (`init-db/01-init.sql`) และ login `ibp_app` ที่ backend ใช้ (อ่าน/เขียน `IBP_DB` เท่านั้น — `init-db/02-app-login.sql`)
-  - รหัสผ่านของ `sa` และ `ibp_app` อยู่ใน `.env`
-  - `init-db/03-planning.sql` สร้างตารางวางแผนระดับ product (รันซ้ำได้ ฐานข้อมูลเดิมจะได้ตารางใหม่ตอน `docker compose up` ครั้งถัดไป) ตารางสินค้าเริ่มต้นว่าง โหลดสินค้าจากข้อมูล billing ด้วย:
-    ```bash
-    docker compose exec backend python -m planning_data.seed --source billing
-    ```
-    (`--dry-run` ดูจำนวนก่อน, `--source mock` ใช้สินค้าสมมติ) สคริปต์เพิ่มเฉพาะสินค้าที่ยังไม่มี ไม่ทับค่าที่ planner แก้ไว้
+| Service | ที่อยู่ | หมายเหตุ |
+| :--- | :--- | :--- |
+| Frontend | `http://localhost:3000` | |
+| Backend | `http://localhost:8080` | เปลี่ยน port ด้วย `BACKEND_PORT` |
+| MS SQL Server 2022 | `127.0.0.1:1433`, `IBP_DB` | เปิดเฉพาะเครื่องนี้ backend ใช้ login `ibp_app` ที่อ่านและเขียนได้เฉพาะ `IBP_DB` |
 
-> ถ้าเครื่องอื่นจะเปิด dashboard ให้ตั้ง `NEXT_PUBLIC_API_URL` ใน `.env` เป็นที่อยู่ของเครื่อง server แล้ว build ใหม่ (`docker compose up -d --build`) เพราะค่านี้ถูกฝังใน frontend ตอน build
+`db-init` รันสคริปต์ใน `init-db/` ทุกครั้งที่ `docker compose up` สคริปต์รันซ้ำได้ ฐานข้อมูลเดิมจึงได้ตารางใหม่โดยข้อมูลไม่หาย ถ้าฐานข้อมูลล่ม API ตอบ 503 ไม่แอบเก็บข้อมูลไว้ใน memory
 
----
+> ถ้าจะเปิดจากเครื่องอื่น ให้ตั้ง `NEXT_PUBLIC_API_URL` เป็นที่อยู่ของ server แล้ว build ใหม่ เพราะค่านี้ฝังอยู่ใน frontend ตอน build
 
-## 📊 สถานการณ์ตัวอย่างตามโจทย์ Capstone (Slide 15 Illustrative Case)
+### ตัวแปรที่ตั้งได้ (Environment)
 
-บนหน้า Dashboard มีปุ่มลัด **Capstone Executive Presets** ให้คุณทดสอบได้ใน 1 คลิก:
-
-| ตัวชี้วัด (Metric) | Preset 1: Base Case | Preset 2: Demand Surge (+20%) | Preset 3: Add Overtime (+20% + OT) |
-| :--- | :--- | :--- | :--- |
-| **Base Demand** | 10,000 units | 10,000 units | 10,000 units |
-| **Demand Change** | 0% | +20% | +20% |
-| **Forecast Demand** | 10,000 units | 12,000 units (CI: 11.4k - 12.6k) | 12,000 units (CI: 11.4k - 12.6k) |
-| **Capacity Limit** | 10,500 units | 10,500 units (ติดคอขวด) | 12,000 units (เปิดกะ OT) |
-| **Production Output** | 10,000 units | 10,500 units | 12,000 units |
-| **Shortage Qty** | 0 units | **1,500 units (ขาดสต็อก)** | **0 units (ส่งมอบครบ)** |
-| **Service Level (%)** | **100.0%** | **87.5% (ลูกค้าได้รับผลกระทบ)** | **100.0% (ฟื้นฟูระดับบริการ)** |
-| **Supported Sales** | 10.0M THB | 10.5M THB | **12.0M THB (+1.5M THB)** |
-| **Incremental OT Cost**| 0 THB | 0 THB | **+120,000 THB** |
-| **Net Financial Gain** | Baseline | +500,000 THB | **+1,380,000 THB (คุ้มค่าการเปิด OT)** |
-| **Constraint Status** | Feasible | ⚠️ Capacity Overload Bottleneck | ✅ Feasible (OT Shift Activated) |
+| ตัวแปร | ความหมาย |
+| :--- | :--- |
+| `PORT` | port ของ backend (ปกติ 8080) |
+| `DATABASE_URL` หรือ `MSSQL_HOST`, `MSSQL_PORT`, `MSSQL_USER`, `MSSQL_PASSWORD`, `MSSQL_DB` | ฐานข้อมูล ถ้าไม่ตั้งจะใช้ memory |
+| `NEXT_PUBLIC_API_URL` | ที่อยู่ backend ที่เบราว์เซอร์เรียก |
+| `DEMAND_DATA_DIR` | โฟลเดอร์ไฟล์ของลูกค้า (ปกติ `DemandModel/`) |
+| `DEMAND_DATA_PATH`, `BD_PRICE_PATH` | ระบุไฟล์ billing หรือไฟล์ราคา butadiene ตรงๆ |
+| `IBP_SAMPLE_DATA=1` | ใช้ข้อมูลสมมติแม้มีไฟล์ของลูกค้า |
+| `IBP_LOCAL_STORE` | โฟลเดอร์เก็บแผนตอนไม่มีฐานข้อมูล (ค่าว่าง = เก็บใน memory) |
+| `FORECAST_CACHE_PATH`, `IBP_SKIP_TRAIN=1` | ที่เก็บ cache ของพยากรณ์, ข้ามการเทรนตอน start |
 
 ---
 
-## 📡 สรุป API Endpoints
+## โครงสร้างโปรเจกต์ (Directory Layout)
 
-### Python Backend (`:8080` — รวม Forecasting Engine ไว้ภายใน)
-- `POST /api/simulate` — คำนวณผลกระทบ Demand, Capacity, Service Level, และ Financials
-- `POST /api/v1/optimize` — Production Schedule Optimization (CP-SAT engine อ่านกฎจาก `Backend/optimization/plant_config.yaml` — ถ้าไม่ได้ติดตั้ง ortools จะ fallback เป็น sample plan)
-  - `"product_demand": {"<material>": tons}` — แตก demand ของ group เป็นราย product: demand ของ group = ผลรวมของ product ใน group แล้วผลผลิตของ group แบ่งให้ product ตามสัดส่วน demand (ทุก product ใน group ได้ % เท่ากัน) ตอบกลับเพิ่ม `product_fulfillment` และ `days[].products` ใช้ได้ทั้ง optimize และ evaluate (`Backend/optimization/product_split.py`)
-  - `"use_planning_data": true` — วางแผนระดับ product จากข้อมูลวางแผน (สต็อก, lot รอ QC, order ที่ยังเปิด, forecast รายเดือน) แทน `demand` ราย grade (`Backend/optimization/planning.py`):
-    - กฎโรงงานทุกข้อยังอยู่ที่ product group; ผลผลิตรายวันของแต่ละ group ถูกแบ่งลง product ใน group
-    - ลำดับเป้าหมาย: order ส่งทันวัน (ตัน×วันที่ช้า) → สต็อกไม่ต่ำกว่าขั้นต่ำ → forecast ส่วนที่ยังไม่มี order ผลิตครบภายในสิ้นเดือน (หักสต็อกส่วนเกินราย product) → changeover น้อย → เผื่อสต็อกให้ demand หลังจบแผนตามสัดส่วนยอดขาย
-    - ของที่ผลิตเสร็จเข้าสต็อกได้หลัง QC `planning.qc_days` (5 วัน, ตั้งใน `plant_config.yaml`)
-    - response เพิ่ม `planning` (สถานะทุก order: วันพร้อมส่ง/ช้ากี่วัน, สต็อกคาดการณ์รายวันราย product, forecast ราย group-เดือน, KPI) และ `days[].products`
-- `POST /api/v1/optimize/evaluate` — ตรวจแผนที่แก้ด้วยมือ (campaign/cleaning/pair plan) กับกฎเดียวกันใน `plant_config.yaml` ตอบรูปแบบเดียวกับ solver พร้อม `checks` ระดับ `conflict` และเลขวันที่ผิดกฎ (`Backend/optimization/manual.py`)
-- หน้า `/optimize` — Production Optimization (Gantt แผนผลิตรายวัน, วงจร Reactor, Fulfillment, Constraint check) มี Quick scenarios, วันเริ่มแผน/วันหยุดบริษัท, และโหมด **Edit plan**: ลากยืด/หด campaign, ย้ายช่วงล้างเตา, สลับ/แทรก/ลบ campaign โดยแผนที่ optimize แสดงเป็น ghost และ backend ตรวจกฎทุกครั้ง (วันที่ผิดกฎขึ้นสีแดง) มี fallback ข้อมูลในเครื่องเมื่อ backend ไม่รัน
-- Self-test ของ optimizer: `cd Backend && python -m optimization.selftest` (ตรวจคำตอบ solver กับกฎทุกข้อ และตรวจว่า evaluator รับแผนของ solver โดยไม่มี conflict; S5 วางแผนระดับ product บน mock data)
-- `GET /api/v1/optimize/catalog` — product group จาก `plant_config.yaml` พร้อมสินค้าที่ active ในแต่ละ group (สินค้าที่ group ถูกลบไปแล้วอยู่ใน `unassigned`)
-- `GET /api/v1/products` (`?active=true|false`), `GET /api/v1/products/{material_no}`, `POST /api/v1/products`, `PATCH /api/v1/products/{material_no}` — ข้อมูลหลักสินค้า (SAP material) แต่ละตัวอยู่ใน group ของ `plant_config.yaml` และมีสต็อกขั้นต่ำ ไม่มีการลบ: เลิกขายใช้ `PATCH {"is_active": false}` ถ้าไม่ได้ตั้งค่า DB จะใช้สินค้าสมมติจาก `Backend/sample_data/mock/products.csv` (ยังไม่มี login: ใครเข้าถึง backend ได้ก็แก้ได้)
-- `POST /api/v1/imports/{stock|qc-lots|sales-orders|forecasts}` — import ไฟล์ CSV (ส่งไฟล์เป็น body, `Content-Type: text/csv`) รูปแบบตาม `Backend/sample_data/README.md`:
-  - ทั้งไฟล์หรือไม่เลย: ผิดแม้แถวเดียวตอบ 422 พร้อมรายงานบรรทัดและคอลัมน์ที่ผิด ไม่บันทึกอะไร
-  - `?dry_run=true` ตรวจและนับว่าจะเพิ่ม/อัปเดตกี่แถวโดยไม่บันทึก
-  - stock แทนที่ทั้ง snapshot ของวันนั้น (วันที่จากคอลัมน์ `Stock Date` หรือ `?stock_date=`) ส่วน qc-lots, sales-orders, forecasts อัปเดตทับตาม key แถวที่ไม่อยู่ในไฟล์คงเดิม
-  - material ต้องมีใน product master ก่อน
-  ```bash
-  curl -X POST "http://localhost:8080/api/v1/imports/sales-orders?dry_run=true" -H "Content-Type: text/csv" --data-binary @Backend/sample_data/mock/sap_sales_orders.csv
-  ```
-- `POST /api/v1/forecasts/from-engine` (`?dry_run=true`) — เขียน forecast รายเดือนของ forecast engine ราย group (`UBEPOL BR150` → `BR150`) ตั้งแต่เดือนปัจจุบันลง `DemandForecasts` เป็น source `engine` (แถว `manual` ของ planner ยังทับค่าของ engine เหมือนเดิม) — เมื่อตั้งค่า DB ไว้ backend ทำให้เองหลัง train ทุกครั้ง (ตอน start และ `POST /api/v1/retrain`) ส่วนโหมด in-memory ต้องกดปุ่ม **Update from forecast engine** ในแท็บ Forecast ของหน้า Planning Data; สถานะล่าสุดอยู่ใน `GET /api/health` → `forecast_publish`
-- `POST /api/v1/imports/sales-orders/batch` (`?dry_run=true`) — รับ JSON `{"orders": [...]}` จากระบบกลาง จับคู่ด้วย `order_no` + `item_no` แต่ละรายการส่ง `material_no`, `tons`, `shipped_tons`, `due_date`, `status` (`open`, `closed`, `cancelled`) และส่ง `ship_to` / `source_updated_at` แบบ ISO 8601 พร้อม timezone ได้ ตอบจำนวน `inserted`, `updated`, `skipped` ตรวจทั้งชุดก่อนบันทึก
-  - รายการที่มี `source_updated_at` จะอัปเดตเมื่อเวลาต้นทางใหม่กว่าเวอร์ชันใน IBP เท่านั้น ส่วน JSON หรือ CSV ที่ไม่มีเวลาต้นทางใช้เวลาที่บันทึกใน IBP
-- `PATCH /api/v1/sales-orders/{order_no}/{item_no}` — แก้ `tons`, `due_date`, `status`, `ship_to` ของรายการเดิมจากปุ่ม **Edit** ใน **Planning Data → Product Master → Sales orders** ยอดส่งแล้วอ่านจากข้อมูล import และยอดสั่งต้องไม่ต่ำกว่ายอดส่งแล้ว ส่งเฉพาะฟิลด์ที่แก้
-- `GET /api/v1/stock` (`?on=` snapshot ล่าสุดไม่เกินวันนั้น), `GET /api/v1/qc-lots` (`?status=`), `GET /api/v1/sales-orders` (`?status=&due_from=&due_to=`, มี `open_tons`), `GET /api/v1/forecasts` (`?month_from=&month_to=`) — ถ้าไม่ได้ตั้งค่า DB จะเริ่มด้วยข้อมูลสมมติจาก `Backend/sample_data/mock/`
-- หน้า `/optimize` ใช้ตาราง **Demand (tons per product)** แยกรายเดือน ปุ่ม **Load from Planning Data** ดึงยอดออเดอร์จริงของแต่ละสินค้าและแบ่ง forecast ส่วนที่เกินยอดออเดอร์ของเกรดตามสัดส่วนออเดอร์รายสินค้าของเดือนนั้น ถ้าไม่มีออเดอร์ให้ใช้สัดส่วนจากเดือนก่อนหน้า และแบ่งเท่ากันเมื่อไม่มีประวัติ ผู้ใช้ปรับยอดได้ถึงขั้นต่ำเท่ากับยอดออเดอร์ล่าสุดของสินค้านั้น ออเดอร์จริงใช้ due date เดิม ส่วนยอดเพิ่มต้องผลิตภายในเดือนนั้น
-  - `"monthly_product_demand": {"2026-12-01": {"990101": 1350}}` ใช้ร่วมกับ `"use_planning_data": true` สำหรับทั้ง Optimize และ Evaluate ค่าที่ส่งใช้กับแผนนั้น ช่องที่ไม่ได้ส่งใช้เฉพาะออเดอร์จริง ถ้าละทั้งฟิลด์ API จะอ่าน forecast ที่บันทึกไว้ตามเดิม
-- หน้า `/planning-data` — Planning Data (ลิงก์จาก Dashboard): แก้/เพิ่ม/เลิกขายสินค้าใน product master, import CSV ทั้ง 4 แบบโดยกด **Check file** (dry run แสดงบรรทัด/คอลัมน์ที่ผิด) ก่อน **Import**, และดูสต็อก, lot รอ QC, order, forecast ที่อยู่ในระบบ
-- `POST /api/scenarios/save` — บันทึกผลลัพธ์ Scenario ลง Database และ Audit Trail
-- `GET /api/scenarios` — ดึงประวัติ 10 Scenarios ล่าสุด
-- `GET /api/health` — ตรวจสอบสถานะ Backend และ Database
-- Swagger docs — `http://localhost:8080/docs`
+```
+IBP_Platform/
+├── docker-compose.yml, .env.example    # MS SQL, db-init, backend, frontend
+├── .github/workflows/ci.yml            # ทุก PR: lint, type check, tests, build, docker build
+├── init-db/                            # 01 Scenarios, 02 login ของ backend, 03 ตารางวางแผนและแผนที่บันทึก
+├── docs/                               # optimizer-reactor.md (กฎ reactor), model-comparison.md (โมเดลพยากรณ์)
+├── Backend/                            # FastAPI service เดียว
+│   ├── main.py                         # สร้าง app และรวม router
+│   ├── api/                            # endpoint แยกไฟล์ตามกลุ่ม
+│   ├── planning_data/                  # store (DB หรือ memory), CSV, ไฟล์ของลูกค้า, แผนที่บันทึก, เส้นทางขนส่ง
+│   ├── optimization/
+│   │   ├── plant_config.yaml           # กฎโรงงานทั้งหมดอยู่ที่นี่ที่เดียว
+│   │   ├── engine.py                   # solver (CP-SAT) ระดับ product group รายวัน
+│   │   ├── planning.py, allocation.py  # แบ่งผลผลิตลงสินค้า: order, สต็อกขั้นต่ำ, forecast
+│   │   ├── manual.py                   # ประเมินแผนที่แก้ด้วยมือด้วยกฎชุดเดียวกัน
+│   │   ├── changes.py                  # เงื่อนไข what-if
+│   │   └── coverage.py                 # order ไหนมีของแล้ว
+│   ├── forecasting/                    # ความต้องการ, price/ ราคาขาย, rawmat/ ราคา butadiene
+│   ├── simulation.py                   # หน้า /simulator เดิม
+│   ├── sample_data/                    # ข้อมูลสมมติ ไม่ใช่ข้อมูลลูกค้า
+│   └── tests/
+└── Frontend/src/
+    ├── app/                            # หน้าเว็บ แต่ละหน้าแค่ประกอบ component
+    ├── features/                       # แยกตามฟีเจอร์: api, การคำนวณ (pure function), component, เทสต์
+    │   ├── plans/                      # แผนปัจจุบันและตัวเลขที่ทุกหน้าใช้ร่วมกัน
+    │   ├── scenarios/                  # scenario เดียวที่ทุกหน้าใช้ร่วมกัน
+    │   ├── cockpit/, decision-map/, optimize/, logistics/
+    │   └── coverage/, forecast/, prices/, planning-data/, simulation/
+    ├── components/                     # ชิ้นส่วนกลาง: ui/, charts/, three/, AppShell (เมนู)
+    └── lib/                            # apiClient, วันที่, รูปแบบตัวเลข
+```
+
+**เมื่อจะเพิ่มโค้ด**
+- ค่าของกฎโรงงานใส่ใน `plant_config.yaml` แล้วให้ `engine.py` และ `manual.py` อ่านจากที่เดียวกัน
+- ตัวเลขที่แสดงหลายหน้า (ส่งทันกี่ order, ช้ากี่ตัน, margin) มาจาก `features/plans/figures.ts` อย่าคำนวณซ้ำในหน้า
+- ฉาก 3 มิติแยกจาก React อยู่ใน `cockpit/factory/scene.ts` และ `logistics/globe/scene.ts`
+
+---
+
+## API Endpoints
+
+รายละเอียดทุกฟิลด์อยู่ที่ `http://localhost:8080/docs`
+
+### แผนผลิต (Optimizer)
+
+| Endpoint | ทำอะไร |
+| :--- | :--- |
+| `POST /api/v1/optimize` | หาแผนที่ดีที่สุด |
+| `POST /api/v1/optimize/evaluate` | ประเมินตารางที่กำหนดเองโดยไม่ใช้ solver ตอบรูปแบบเดียวกับ `optimize` พร้อมวันที่และกฎที่ผิด |
+| `GET /api/v1/optimize/catalog` | product group, สินค้าในแต่ละ group และกฎโรงงานที่หน้าเว็บใช้ |
+| `GET /api/v1/plans`, `POST /api/v1/plans` | รายการแผนที่บันทึก, บันทึกแผน |
+| `GET /api/v1/plans/current`, `GET /api/v1/plans/{id}` | เปิดแผน ตัวเลขคำนวณใหม่จากข้อมูลล่าสุด |
+| `POST /api/v1/plans/{id}/current`, `DELETE /api/v1/plans/{id}` | ตั้งเป็นแผนปัจจุบัน, ลบ (ลบแผนปัจจุบันไม่ได้) |
+
+ฟิลด์หลักของ `optimize` และ `evaluate`:
+
+- `use_planning_data: true` วางแผนรายสินค้าจากข้อมูลวางแผน หน้าเว็บใช้แบบนี้เสมอ ลำดับความสำคัญคือ
+  1. order ทันวัน (ตัน × วันที่ช้า)
+  2. สต็อกไม่ต่ำกว่าขั้นต่ำ
+  3. forecast ที่ยังไม่มี order
+  4. เปลี่ยน grade น้อย
+  5. เผื่อสต็อกให้ช่วงหลังจบแผน
+- `monthly_product_demand` ความต้องการรายสินค้ารายเดือน ถ้าไม่ส่งจะใช้ forecast ที่บันทึกไว้
+- `changes` เงื่อนไข what-if ข้อมูลที่เก็บไว้ไม่ถูกแก้
+- `start_from` (`optimize`) ตารางที่ให้ solver เริ่มจาก แผนใหม่จึงไม่แย่กว่าตารางนั้นเมื่อวัดด้วยลำดับความสำคัญข้างบน
+- `campaigns`, `cleanings`, `pair_plan` (`evaluate`) ตารางที่จะประเมิน และ `arrange_reactors: true` ให้ระบบวางช่วงล้าง reactor เอง
+
+ตัวอย่างที่ใช้ได้กับข้อมูลสมมติ:
+
+```json
+{
+  "use_planning_data": true,
+  "start_date": "2026-11-09",
+  "horizon_days": 53,
+  "changes": {
+    "plant_stops": [{ "start": "2026-11-16", "days": 5, "pair": "RX1-2" }],
+    "order_changes": [{ "order_no": "9100000034", "item_no": 10, "due_date": "2026-12-01" }],
+    "new_orders": [{ "material_no": "990101", "tons": 100, "due_date": "2026-12-08" }],
+    "demand": [{ "pct": 10, "group": "BR150" }],
+    "qc_days": 7,
+    "butadiene": { "stock_tons": 2500, "deliveries": [{ "date": "2026-11-23", "tons": 6000 }] }
+  }
+}
+```
+
+`tons: 0` ใน `order_changes` คือยกเลิก order ส่วน `butadiene.run_until_empty: true` (`evaluate`) คือโรงงานเดินเต็มกำลังจนวัตถุดิบหมดถัง เหมือนไม่มีใครรู้ล่วงหน้าว่าของจะมาช้า
+
+### ข้อมูลวางแผน (Planning data)
+
+| Endpoint | ทำอะไร |
+| :--- | :--- |
+| `GET /api/v1/products`, `POST /api/v1/products`, `GET` และ `PATCH /api/v1/products/{material_no}` | สินค้า ไม่มีการลบ เลิกขายใช้ `PATCH {"is_active": false}` |
+| `GET /api/v1/stock`, `/qc-lots`, `/sales-orders`, `/forecasts` | อ่านข้อมูลที่อยู่ในระบบ |
+| `GET /api/v1/order-coverage` | order ไหนมีสต็อกหรือ lot รองรับแล้ว อะไรยังต้องผลิต |
+| `GET /api/v1/product-demand-grid`, `GET /api/v1/forecast-grid` | ความต้องการแยกเดือน รายสินค้าหรือราย group |
+| `GET /api/v1/client-files`, `POST /api/v1/client-files/import` | ไฟล์ของลูกค้ามีอะไร แถวไหนไม่ได้ใช้และเพราะอะไร, import เข้าระบบ |
+| `POST /api/v1/imports/stock`, `/qc-lots`, `/sales-orders`, `/forecasts` | import CSV (`Content-Type: text/csv`) รูปแบบตาม [Backend/sample_data](Backend/sample_data/README.md) |
+| `POST /api/v1/imports/stock-workbook` | import รายงานสต็อก `.xlsx` |
+| `POST /api/v1/imports/sales-orders/batch` | รับ order แบบ JSON จากระบบอื่น |
+| `PATCH /api/v1/sales-orders/{order_no}/{item_no}` | แก้ตัน วันส่ง สถานะ หรือปลายทาง ยอดสั่งต้องไม่ต่ำกว่ายอดที่ส่งแล้ว |
+| `PUT /api/v1/stock-adjustments/{material_no}` | ปรับสต็อกด้วยมือ |
+| `PUT /api/v1/forecasts/{group_code}/{month}`, `DELETE /api/v1/forecasts/{group_code}/{month}/manual` | ตั้ง forecast ของผู้วางแผน, ลบเพื่อกลับไปใช้ค่าจากโมเดล |
+| `POST /api/v1/forecasts/from-engine` | ใช้ forecast จากโมเดล (มีฐานข้อมูล: ทำเองหลังเทรนทุกครั้ง) |
+| `POST /api/v1/forecasts/from-sale-forecast`, `DELETE /api/v1/forecasts/sale-forecast` | ใช้หรือล้าง Sale forecast ของลูกค้า |
+
+- CSV บันทึกทั้งไฟล์หรือไม่บันทึกเลย ถ้าผิดแม้แถวเดียวตอบ 422 พร้อมบรรทัดและคอลัมน์ที่ผิด ใช้ `?dry_run=true` เพื่อตรวจก่อน
+- stock แทนที่ทั้ง snapshot ของวันนั้น ส่วนไฟล์อื่นอัปเดตตาม key แถวที่ไม่อยู่ในไฟล์คงเดิม
+- order แบบ batch จับคู่ด้วย `order_no` + `item_no` ถ้ามี `source_updated_at` จะอัปเดตเฉพาะเมื่อเวลาต้นทางใหม่กว่าในระบบ
+- ยังไม่มี login ใครเข้าถึง backend ได้ก็แก้ข้อมูลได้
+
+```bash
+curl -X POST "http://localhost:8080/api/v1/imports/sales-orders?dry_run=true" -H "Content-Type: text/csv" --data-binary @Backend/sample_data/mock/sap_sales_orders.csv
+```
+
+### พยากรณ์และขนส่ง (Forecasts and shipping)
+
+| Endpoint | ทำอะไร |
+| :--- | :--- |
+| `GET /api/v1/models`, `/history`, `/forecast`, `POST /api/v1/retrain` | ความต้องการราย grade: ความแม่นยำ ประวัติ ค่าพยากรณ์พร้อมช่วง, เทรนใหม่ |
+| `GET /api/v1/raw-material-price/forecast`, `/history`, `/models` | ราคา butadiene (P10, P50, P90) |
+| `GET /api/v1/price/forecast`, `/history`, `/models` | ราคาขายราย grade ตามราคา butadiene |
+| `GET /api/v1/economics` | ราคาทั้งสองราย group และเดือน ใช้คิด margin ของแผน |
+| `GET /api/v1/shipping/lanes` | ประเทศปลายทางของรหัส ship-to และเวลาขนส่งจากประวัติ |
+| `POST /api/v1/prices/refresh` | อ่านไฟล์ราคาและเส้นทางใหม่ |
+
+### อื่นๆ (Other)
+
+`GET /api/health` สถานะของ backend, ฐานข้อมูล, แหล่งข้อมูล และพยากรณ์ ส่วน `POST /api/simulate`, `POST /api/scenarios/save` และ `GET /api/scenarios` ใช้กับหน้า `/simulator`
+
+---
+
+## เทสต์ (Tests)
+
+```powershell
+cd Frontend
+npm run lint; npm run typecheck; npm test; npm run build
+```
+```powershell
+cd Backend
+pip install -r requirements-dev.txt
+pytest                              # ใช้ข้อมูลสมมติเสมอ ไม่ต้องมีไฟล์ของลูกค้า
+python -m optimization.selftest     # ตรวจคำตอบของ solver กับกฎทุกข้อ
+```
+
+---
+
+## ค่าที่ยังเป็นสมมติฐาน (Open Assumptions)
+
+ต้องยืนยันกับ UBE ก่อนใช้ตัดสินใจจริง
+
+- **Butadiene ในถังและรอบเรือ:** ไฟล์ของลูกค้าไม่มีข้อมูลนี้ ระบบสร้างรอบส่งตัวอย่างให้พอดีกับแผน (`features/scenarios/supply.ts`)
+- **อายุ reactor วันแรกของแผน:** ใช้ค่าตัวอย่าง แก้ได้ใน **Plan inputs** ของหน้า Production plan และมีผลต่อจำนวน order ที่ส่งทัน
+- **Butadiene ต่อยาง 1 ตัน และเพดานวันเปลี่ยน grade บางคู่:** ดูค่าที่มี `assumed: true` และรายการ `assumptions` ใน `plant_config.yaml`
+- **วันเรือถึงปลายทาง:** คำนวณจากเวลารอเรือและเวลาเดินเรือตามประวัติ เพราะวันส่งใน order คือวันโหลดของที่โรงงาน

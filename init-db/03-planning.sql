@@ -144,3 +144,22 @@ BEGIN
     );
 END
 GO
+
+-- Saved production plans: the request a plan was made from, its schedule and
+-- the figures it had when it was saved. One of them is the current plan.
+IF OBJECT_ID(N'dbo.ProductionPlans', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.ProductionPlans (
+        PlanID        INT IDENTITY(1,1) NOT NULL,
+        Name          NVARCHAR(100) NOT NULL,
+        Note          NVARCHAR(500) NULL,
+        RequestJson   NVARCHAR(MAX) NOT NULL,
+        DraftJson     NVARCHAR(MAX) NOT NULL,
+        KpisJson      NVARCHAR(MAX) NOT NULL,
+        IsCurrent     BIT           NOT NULL CONSTRAINT DF_ProductionPlans_IsCurrent DEFAULT 0,
+        SavedAt       DATETIME2     NOT NULL CONSTRAINT DF_ProductionPlans_SavedAt DEFAULT SYSUTCDATETIME(),
+        SavedBy       NVARCHAR(50)  NOT NULL,
+        CONSTRAINT PK_ProductionPlans PRIMARY KEY (PlanID)
+    );
+END
+GO

@@ -1,347 +1,156 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  TrendingUp,
-  Cpu,
-  RefreshCw,
-  Package,
-  AlertTriangle,
-} from 'lucide-react';
-import {
-  ComposedChart,
-  Line,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from 'recharts';
-import {
-  fetchForecast,
-  fetchHistory,
-  fetchModels,
-  ForecastResponse,
-  GradeModel,
-  HistoryResponse,
-} from '../api';
-import { formatRounded } from '@/lib/format';
+import { useMemo, useState } from 'react';
+import Link from 'next/link';
 
-interface ChartRow {
-  period: string;
-  actual: number | null;
-  forecast: number | null;
-  band: [number, number] | null;
-}
+import { ForecastChart } from '@/components/charts/ForecastChart';
+import { GroupName } from '@/components/ui/GroupName';
+import { Segmented } from '@/components/ui/Segmented';
+import { Slider } from '@/components/ui/Slider';
+import { Tile, Tiles } from '@/components/ui/Tile';
+import { getForecastGrid, type ForecastCell } from '@/features/coverage/api';
+import { dispOf, gradeColor, groupOfProduct } from '@/features/optimize/grades';
+import { addMonths, monthOf, monthsBetween, todayIso } from '@/lib/dates';
+import { formatMonth, formatRounded, formatShare, plural } from '@/lib/format';
+import { useLoad } from '@/lib/useLoad';
 
+import { fetchForecast, fetchHistory, type ForecastResponse, type GradeModel, type HistoryResponse } from '../api';
+import { HORIZON_MAX, defaultHorizon, leastHorizon } from '../horizon';
+import { SHORT_MONTHS, demandRows, modelFor, monthsAhead, outsideRange } from '../outlook';
 
-const HISTORY_MONTHS_SHOWN = 36;
+const MONTHS_SHOWN = 36;
+const sum = (tons: number[]) => tons.reduce((total, t) => total + t, 0);
 
-export function DemandForecastPanel() {
-  const [grades, setGrades] = useState<GradeModel[]>([]);
-  const [productId, setProductId] = useState<string>('');
-  const [horizon, setHorizon] = useState(3);
-  const [history, setHistory] = useState<HistoryResponse | null>(null);
-  const [forecast, setForecast] = useState<ForecastResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [offline, setOffline] = useState(false);
-
-  // Load the champion leaderboard once to know which grades exist
-  useEffect(() => {
-    let cancelled = false;
-    fetchModels()
-      .then((res) => {
-        if (cancelled) return;
-        setGrades(res.models);
-        setProductId(res.models[0]?.product_id ?? '');
-      })
-      .catch(() => {
-        if (!cancelled) setOffline(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Load history + forecast whenever the selection changes
-  useEffect(() => {
-    if (!productId) return;
-    let cancelled = false;
-    setLoading(true);
-    Promise.all([fetchHistory(productId), fetchForecast(productId, horizon)])
-      .then(([h, f]) => {
-        if (cancelled) return;
-        setHistory(h);
-        setForecast(f);
-        setOffline(false);
-      })
-      .catch(() => {
-        if (!cancelled) setOffline(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [productId, horizon]);
-
-  const rows: ChartRow[] = useMemo(() => {
-    if (!history || !forecast) return [];
-    const out: ChartRow[] = history.months
-      .slice(-HISTORY_MONTHS_SHOWN)
-      .map((m) => ({ period: m.period, actual: m.tons, forecast: null, band: null }));
-    // connector point so the forecast line continues from the actuals
-    if (out.length) out[out.length - 1].forecast = out[out.length - 1].actual;
-    forecast.periods.forEach((p, i) => {
-      out.push({
-        period: p,
-        actual: null,
-        forecast: forecast.forecast_tons[i],
-        band: [forecast.lower_tons[i], forecast.upper_tons[i]],
-      });
-    });
-    return out;
-  }, [history, forecast]);
-
-  const selectedGrade = grades.find((g) => g.product_id === productId);
-  const isNaive = forecast?.model_name === 'SeasonalNaive(m=12)';
-
-  if (offline) {
-    return (
-      <section className="bg-amber-50 rounded-2xl p-6 shadow-sm border border-amber-200 flex items-start gap-3.5">
-        <div className="p-2 rounded-xl bg-amber-100 text-amber-600">
-          <AlertTriangle className="w-6 h-6" />
-        </div>
-        <div>
-          <h2 className="text-base font-bold text-amber-900">AI Demand Forecast unavailable</h2>
-          <p className="text-sm text-amber-800 mt-1">
-            Forecast engine unavailable (the backend may not be running, the billing data is missing, or the forecast is still training) —
-            the What-If Simulator above still works as usual
-          </p>
-        </div>
-      </section>
-    );
-  }
+/** One product group: what was billed, what the model expects, and what the plan counts on. */
+export function DemandForecastPanel({ models }: { models: GradeModel[] }) {
+  const [product, setProduct] = useState(models[0].product_id);
+  const model = models.find((m) => m.product_id === product)!;
+  const [horizon, setHorizon] = useState(() => defaultHorizon(model.trained_through));
+  const { data, error, loading, reload } = useLoad(() => Promise.all([fetchHistory(product), fetchForecast(product, HORIZON_MAX)]), product);
+  const { data: planning } = useLoad(() => getForecastGrid(monthOf(todayIso()), 12));
 
   return (
-    <section className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-      <div className="p-6 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Cpu className="w-5 h-5 text-blue-600" />
-            <h2 className="text-lg font-bold text-slate-800">AI Demand Forecast</h2>
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-              Real Billing Data
-            </span>
-          </div>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Monthly demand forecast (tons) from the real model trained on 89 months of billing data ·
-            the band is the 80% interval, widening with horizon
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+        <Segmented
+          label="Product group"
+          showLabel
+          value={product}
+          onChange={setProduct}
+          options={models.map((m) => ({ id: m.product_id, label: <GroupName group={groupOfProduct(m.product_id)} /> }))}
+        />
+        <div className="w-full sm:w-64">
+          <Slider
+            label="Forecast up to" value={horizon} min={leastHorizon(model.trained_through)} max={HORIZON_MAX}
+            format={(months) => formatMonth(addMonths(model.trained_through, months))} onChange={setHorizon}
+          />
+        </div>
+      </div>
+      {error && (
+        <div role="alert" className="card flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-sm text-slate-700">
+          <span>The forecast could not be loaded: {error}</span>
+          <button type="button" className="btn btn-sm" onClick={() => void reload()}>Try again</button>
+        </div>
+      )}
+      {!data && !error && <p className="card px-5 py-4 text-sm text-slate-600">Loading the forecast</p>}
+      {data && !error && (
+        <div className={`space-y-4 ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
+          <Outlook history={data[0]} forecast={data[1]} model={models.find((m) => m.product_id === data[1].product_id) ?? model} horizon={horizon} planning={planning} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Outlook({ history, forecast, model, horizon, planning }: {
+  history: HistoryResponse;
+  forecast: ForecastResponse;
+  model: GradeModel;
+  horizon: number;
+  /** the orders and the forecast the plan is made with; null while they are not known */
+  planning: ForecastCell[] | null;
+}) {
+  const rows = useMemo(() => demandRows(history.months, forecast, horizon, MONTHS_SHOWN), [history, forecast, horizon]);
+  const group = groupOfProduct(forecast.product_id);
+  const months = monthsAhead(forecast, horizon, planning);
+  const [first, last] = [months[0].month, months[months.length - 1].month];
+  const expected = sum(months.map((m) => m.expected));
+  const lastYear = history.months.slice(-12);
+  const ordered = sum(months.map((m) => m.ordered ?? 0));
+  const compared = months.some((m) => m.ordered !== null || m.planned !== null);
+  const distance = monthsBetween(model.trained_through, first);
+  const age = monthsBetween(model.trained_through, todayIso());
+
+  return (
+    <>
+      <Tiles label="Forecast in figures">
+        <Tile
+          label={first === last ? `Expected in ${formatMonth(first)}` : `Expected, ${formatMonth(first)} to ${formatMonth(last)}`} value={formatRounded(expected)} unit="t"
+          detail={`${formatRounded(expected / months.length)} t in an average month`}
+        />
+        <Tile label="Billed so far" value={formatRounded(sum(lastYear.map((m) => m.tons)) / lastYear.length)} unit="t a month" detail={`Average of the ${plural(lastYear.length, 'month')} up to ${formatMonth(model.trained_through)}`} />
+        {compared && <Tile label="Already ordered" value={formatRounded(ordered)} unit="t" detail={`${formatShare(ordered / expected, 0)} of what is expected, shipped orders included`} />}
+        <Tile
+          label="Average error" value={formatShare(modelFor(model, distance).wape)} unit="of demand"
+          detail={`On past months, ${distance > SHORT_MONTHS ? `${SHORT_MONTHS + 1} to ${HORIZON_MAX}` : `1 to ${SHORT_MONTHS}`} months ahead`}
+        />
+      </Tiles>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
+        <section className="card px-5 py-4" aria-label="Demand per month">
+          <h2 className="panel-title">{dispOf(group)}, tons per month</h2>
+          <p className="panel-note mb-3">
+            Learned from {model.months} months of billing, up to {formatMonth(model.trained_through)}. Real demand should fall inside the range in {forecast.interval.level_pct}% of the months.
           </p>
-        </div>
-        {forecast && (
-          <div className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
-            trained through <span className="font-mono font-semibold text-slate-700">{forecast.trained_through}</span>
-            {' · '}{forecast.model_name}
-          </div>
-        )}
-      </div>
-
-      <div className="p-6 space-y-5">
-        {/* Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Product Grade</label>
-            <select
-              value={productId}
-              onChange={(e) => setProductId(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-slate-50/50 text-sm"
-            >
-              {grades.map((g) => (
-                <option key={g.product_id} value={g.product_id}>
-                  {g.product_id} ({Math.round(g.avg_tons).toLocaleString('en-US')} t/mo)
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <div className="flex justify-between items-center mb-1">
-              <label className="text-xs font-semibold text-slate-600">Forecast Horizon</label>
-              <span className="text-xs font-bold font-mono text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
-                {horizon} mo ahead
-              </span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={12}
-              step={1}
-              value={horizon}
-              onChange={(e) => setHorizon(Number(e.target.value))}
-              className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600 mt-2.5"
-            />
-          </div>
-        </div>
-
-        {/* Chart */}
-        <div className="relative h-72 rounded-xl border border-slate-200 bg-slate-50/50 p-2">
-          {loading && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 rounded-xl">
-              <RefreshCw className="w-6 h-6 text-blue-600 animate-spin" />
-            </div>
+          <ForecastChart
+            rows={rows} color={gradeColor(group)} height={320} format={formatRounded}
+            names={{ actual: 'Billed', forecast: 'Forecast', band: 'Expected range' }}
+          />
+          {age > 2 && (
+            <p className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-[13px] leading-5 text-amber-900">
+              The billing file ends {age} months ago; newer months would make this forecast better.
+            </p>
           )}
-          {rows.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={rows} margin={{ top: 12, right: 16, bottom: 4, left: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis
-                  dataKey="period"
-                  minTickGap={48}
-                  tick={{ fontSize: 10, fill: '#64748b' }}
-                  tickFormatter={(v: string) => v.replace('-', '/')}
-                />
-                <YAxis
-                  tick={{ fontSize: 10, fill: '#64748b' }}
-                  tickFormatter={(v: number) => `${(v / 1000).toFixed(1)}k`}
-                  width={44}
-                />
-                <Tooltip
-                  formatter={(value, name) => {
-                    if (Array.isArray(value)) {
-                      return [
-                        `${formatRounded(Number(value[0]))} - ${formatRounded(Number(value[1]))} t`,
-                        '80% Interval',
-                      ];
-                    }
-                    const n = Number(value);
-                    const label =
-                      name === 'actual' ? 'Actual' : name === 'forecast' ? 'Forecast' : String(name);
-                    return [`${formatRounded(Number.isFinite(n) ? n : null)} t`, label];
-                  }}
-                  labelStyle={{ fontWeight: 600 }}
-                  contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="band"
-                  name="band"
-                  stroke="none"
-                  fill="#3b82f6"
-                  fillOpacity={0.12}
-                  isAnimationActive={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="actual"
-                  name="actual"
-                  stroke="#2563eb"
-                  strokeWidth={2}
-                  dot={false}
-                  connectNulls={false}
-                  isAnimationActive={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="forecast"
-                  name="forecast"
-                  stroke="#059669"
-                  strokeWidth={2}
-                  strokeDasharray="6 4"
-                  dot={false}
-                  connectNulls={true}
-                  isAnimationActive={false}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-full flex items-center justify-center text-sm text-slate-400">
-              Loading forecast...
-            </div>
-          )}
-        </div>
+        </section>
 
-        {/* Summary cards */}
-        {forecast && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-4">
-              <div className="flex items-center justify-between text-slate-500 mb-1.5">
-                <span className="text-xs font-semibold uppercase tracking-wider">
-                  Order Total ({horizon} mo)
-                </span>
-                <Package className="w-4 h-4 text-blue-600" />
-              </div>
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-2xl font-black text-slate-900 font-mono">
-                  {formatRounded(forecast.total_forecast_tons)}
-                </span>
-                <span className="text-xs text-slate-500">ton</span>
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1.5">
-                80% interval: {formatRounded(Math.min(...forecast.lower_tons))} – {formatRounded(Math.max(...forecast.upper_tons))} t
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="flex items-center justify-between text-slate-500 mb-1.5">
-                <span className="text-xs font-semibold uppercase tracking-wider">Champion Model</span>
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div className="text-sm font-bold text-slate-900">{forecast.model_name}</div>
-              <div className="text-[11px] text-slate-500 mt-1.5">
-                {isNaive
-                  ? 'No model has beaten the benchmark yet — the benchmark stays champion (MASE rule)'
-                  : `Beats the seasonal benchmark (MASE ${forecast.metrics.mase ?? '-'} < 1.0)`}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="flex items-center justify-between text-slate-500 mb-1.5">
-                <span className="text-xs font-semibold uppercase tracking-wider">Accuracy (Backtest)</span>
-                <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                  isNaive ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-700'
-                }`}>
-                  {selectedGrade?.champion === 'SeasonalNaive(m=12)' ? 'Benchmark' : 'Beats Naive'}
-                </span>
-              </div>
-              <div className="text-sm font-mono text-slate-800">
-                WAPE {forecast.metrics.wape !== null ? `${(forecast.metrics.wape * 100).toFixed(1)}%` : '-'}
-                {' · '}MASE {forecast.metrics.mase ?? '-'}
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1.5">
-                rolling-origin backtest on real billing data · {forecast.interval.coverage_empirical !== null
-                  ? `held-out coverage ${(forecast.interval.coverage_empirical * 100).toFixed(0)}%`
-                  : ''}
-              </div>
-            </div>
-
-            {forecast.orders && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4">
-                <div className="flex items-center justify-between text-slate-500 mb-1.5">
-                  <span className="text-xs font-semibold uppercase tracking-wider">
-                    Open Orders ({horizon} mo)
-                  </span>
-                  <Package className="w-4 h-4 text-amber-600" />
-                </div>
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-2xl font-black text-slate-900 font-mono">
-                    {formatRounded(forecast.orders.due_tons.reduce((a, b) => a + b, 0))}
-                  </span>
-                  <span className="text-xs text-slate-500">ton</span>
-                </div>
-                <div className="text-[11px] text-slate-500 mt-1.5">
-                  already ordered by customers
-                  {forecast.total_forecast_tons > 0 && (() => {
-                    const due = forecast.orders!.due_tons.reduce((a, b) => a + b, 0);
-                    return <> · covers {((due / forecast.total_forecast_tons) * 100).toFixed(0)}% of the forecast</>;
-                  })()}
-                </div>
-              </div>
-            )}
+        <section className="card overflow-hidden" aria-label="Forecast per month">
+          <div className="px-5 pb-3 pt-4">
+            <h2 className="panel-title">Forecast per month, in tons</h2>
+            {compared && <p className="panel-note">The plan is made with the forecast on the <Link href="/planning-data" className="link">Planning data</Link> page.</p>}
           </div>
-        )}
+          <table className="data-table [&_td]:px-3 [&_th]:px-3 [&_tr>:first-child]:pl-5 [&_tr>:last-child]:pr-5">
+            <thead>
+              <tr>
+                <th>Month</th><th className="num">Expected</th>
+                {compared && <><th className="num" title="Orders due in the month, shipped ones included">Ordered</th><th className="num">In the plan</th></>}
+              </tr>
+            </thead>
+            <tbody>
+              {months.map((m) => {
+                const outside = outsideRange(m);
+                return (
+                  <tr key={m.month} className="align-top">
+                    <td className="whitespace-nowrap">{formatMonth(m.month)}</td>
+                    <td className="num">
+                      <span className="font-medium text-slate-900">{formatRounded(m.expected)}</span>
+                      <span className="block whitespace-nowrap text-xs text-slate-600">{formatRounded(m.low)} to {formatRounded(m.high)}</span>
+                    </td>
+                    {compared && (
+                      <>
+                        <td className="num">{formatRounded(m.ordered)}</td>
+                        <td className="num">
+                          {formatRounded(m.planned)}
+                          {outside && <span className="block whitespace-nowrap text-xs font-medium text-amber-800">{outside} the range</span>}
+                        </td>
+                      </>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
       </div>
-    </section>
+    </>
   );
 }

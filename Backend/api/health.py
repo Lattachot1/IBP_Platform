@@ -6,13 +6,9 @@ from fastapi import APIRouter
 
 import database
 from api.forecast import engine_status
-from planning_data import engine_forecast, sale_forecast
-from simulation import (
-    NORMAL_CAPACITY_LIMIT,
-    OVERTIME_COST_THB,
-    OVERTIME_EXTRA_CAPACITY,
-    PRODUCT_UNIT_PRICE_THB,
-)
+from forecasting import market
+from planning_data import client_files, engine_forecast, sale_forecast
+from simulation import NORMAL_CAPACITY_LIMIT, PRODUCT_UNIT_PRICE_THB
 
 router = APIRouter(tags=["health"])
 
@@ -37,15 +33,16 @@ def handle_health():
         "storage": "database" if database.is_configured() else "memory",
         "model_service": "Connected (in-process forecasting engine)",
         "forecast_engine": engine_status(),
-        # last write of the engine forecast into the planning data
+        # butadiene price, selling prices and shipping lanes
+        "market": market.status(),
+        # database, the client's files or the fictitious sample data
+        "planning_data": client_files.source(),
         # last write of the engine forecast into the planning data
         "forecast_publish": engine_forecast.last_publish(),
         # last import of the client's Sale forecast (manual rows)
         "sale_forecast_publish": sale_forecast.last_publish(),
         "planning_rules": {
             "normal_capacity": NORMAL_CAPACITY_LIMIT,
-            "overtime_capacity": OVERTIME_EXTRA_CAPACITY,
-            "overtime_cost_thb": OVERTIME_COST_THB,
             "product_price_thb": PRODUCT_UNIT_PRICE_THB,
         },
     }

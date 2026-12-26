@@ -1,19 +1,20 @@
 import { Fragment, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, ChevronUp, FileSpreadsheet, Package, Plus, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Plus, RefreshCw, Search } from 'lucide-react';
 
+import { GroupName } from '@/components/ui/GroupName';
 import { describeFailure } from '@/lib/apiClient';
-import { formatNumber } from '@/lib/format';
+import { formatDay, formatMonth, formatNumber, formatRounded, plural } from '@/lib/format';
 
 import { publishEngineForecast, publishSaleForecast } from '../api';
-import { applyFilterSort, figuresOf, nextSort } from '../productTable';
+import { applyFilterSort, byNeed, figuresOf, nextSort } from '../productTable';
 import type { ProductSort, ProductSortColumn } from '../productTable';
 import type { Product, ProductGroup, SalesOrder } from '../types';
+import { Status } from './Status';
 import { SalesOrderEditor } from './SalesOrderEditor';
 import type { PlanningViewsState, ProductMasterState } from '../usePlanningData';
 
-const input = 'px-2 py-1 rounded-md border border-slate-300 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500';
-const button = 'px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors disabled:opacity-50';
-const th = 'py-2 px-3';
+const input = 'field px-2 py-1 text-[13px]';
+const th = 'py-2 px-3 font-medium';
 const td = 'py-1.5 px-3';
 const orderTons = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
 
@@ -64,46 +65,32 @@ function AddProductForm({ master, onDone }: { master: ProductMasterState; onDone
   };
 
   return (
-    <div className="px-6 py-4 bg-blue-50/60 border-b border-blue-100 flex flex-wrap items-end gap-3 text-xs">
-      <label className="flex flex-col gap-1">
-        <span className="font-semibold text-slate-600">Material number</span>
+    <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-ube-50 px-5 py-4 text-xs">
+      <label>
+        <span className="field-label">Material number</span>
         <input className={input} value={draft.material_no} onChange={(e) => setDraft({ ...draft, material_no: e.target.value })} />
       </label>
-      <label className="flex flex-col gap-1 flex-1 min-w-[12rem]">
-        <span className="font-semibold text-slate-600">Description</span>
-        <input className={input} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+      <label className="min-w-[12rem] flex-1">
+        <span className="field-label">Description</span>
+        <input className={`${input} w-full`} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
       </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-semibold text-slate-600">Group</span>
+      <label>
+        <span className="field-label">Group</span>
         <GroupSelect label="New product group" groups={master.groups} value={draft.group_code}
           onChange={(v) => setDraft({ ...draft, group_code: v })} />
       </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-semibold text-slate-600">Min stock (t)</span>
+      <label>
+        <span className="field-label">Min stock (t)</span>
         <input className={`${input} w-24 text-right`} inputMode="decimal" value={draft.min_stock_tons}
           onChange={(e) => setDraft({ ...draft, min_stock_tons: e.target.value })} />
       </label>
-      <button className={`${button} bg-blue-600 border-blue-600 text-white hover:bg-blue-500`}
-        disabled={master.busy === 'new'} onClick={submit}>
+      <button type="button" className="btn btn-sm btn-primary" disabled={master.busy === 'new'} onClick={() => void submit()}>
         {master.busy === 'new' ? 'Adding…' : 'Add product'}
       </button>
-      <button className={`${button} bg-white border-slate-300 text-slate-600 hover:bg-slate-100`} onClick={onDone}>Cancel</button>
-      {error && <p role="alert" className="w-full text-rose-600">{error}</p>}
+      <button type="button" className="btn btn-sm" onClick={onDone}>Cancel</button>
+      {error && <p role="alert" className="w-full text-sm text-rose-700">{error}</p>}
     </div>
   );
-}
-
-const STATUS_STYLE: Record<string, string> = {
-  in_qc: 'bg-amber-50 text-amber-700',
-  released: 'bg-emerald-50 text-emerald-700',
-  rejected: 'bg-rose-50 text-rose-700',
-  open: 'bg-blue-50 text-blue-700',
-  closed: 'bg-slate-100 text-slate-500',
-  cancelled: 'bg-rose-50 text-rose-600',
-};
-
-function Status({ value }: { value: string }) {
-  return <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${STATUS_STYLE[value] ?? ''}`}>{value.replace('_', ' ')}</span>;
 }
 
 /** A small table inside an expanded row; scrollable so long lists stay compact. */
@@ -111,15 +98,15 @@ function MiniTable({ caption, head, children, empty }: {
   caption: string; head: React.ReactNode; children: React.ReactNode[]; empty: string;
 }) {
   return (
-    <div className="rounded-lg border border-slate-200 overflow-hidden bg-white">
-      <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">{caption}</div>
-      <div className="max-h-48 overflow-auto">
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <h3 className="border-b border-slate-200 px-3 py-2 text-[13px] font-semibold text-slate-900">{caption}</h3>
+      <div className="max-h-56 overflow-auto">
         <table className="w-full text-left text-xs text-slate-700">
-          <thead className="text-slate-400 font-semibold border-b border-slate-100 text-[11px]">
+          <thead className="border-b border-slate-100 bg-slate-50 text-slate-600">
             {head}
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {children.length ? children : <tr><td className={`${td} text-slate-400`}>{empty}</td></tr>}
+            {children.length ? children : <tr><td className={`${td} text-slate-600`}>{empty}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -133,32 +120,32 @@ function DetailRow({ p, master, views }: { p: Product; master: ProductMasterStat
   const [editingOrder, setEditingOrder] = useState<SalesOrder | null>(null);
   const lots = [...views.lots.filter((l) => l.material_no === p.material_no)]
     .sort((a, b) => a.release_date.localeCompare(b.release_date) || a.lot_no.localeCompare(b.lot_no));
-  const orders = [...views.orders.filter((o) => o.material_no === p.material_no)]
-    .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.order_no.localeCompare(b.order_no) || a.item_no - b.item_no);
+  const orders = byNeed(views.orders.filter((o) => o.material_no === p.material_no));
+  const open = orders.filter((o) => o.status === 'open').length;
   const forecasts = [...views.forecasts.filter((f) => f.group_code === p.group_code)]
     .sort((a, b) => a.forecast_month.localeCompare(b.forecast_month) || a.source.localeCompare(b.source));
   const groupDisp = master.groups.find((g) => g.id === p.group_code)?.disp ?? p.group_code;
   return (
-    <tr className="bg-slate-50/60">
-      <td colSpan={11} className="py-3 px-6">
+    <tr className="bg-slate-50">
+      <td colSpan={11} className="px-5 py-3">
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           <div className="xl:col-span-2">
-            <MiniTable caption="Sales orders" empty="No sales orders for this product" head={
-              <tr><th className={th}>Order / item</th><th className={th}>Ship to</th><th className={`${th} text-right`}>Ordered (t)</th><th className={`${th} text-right`}>Open (t)</th><th className={th}>Due</th><th className={th}>Status</th><th className={th}>Updated</th><th className={th}>Action</th></tr>
+            <MiniTable caption={orders.length ? `Sales orders, ${open} of ${orders.length} open` : 'Sales orders'} empty="No sales orders for this product" head={
+              <tr><th className={th}>Order / item</th><th className={th}>Ship to</th><th className={`${th} text-right`}>Ordered (t)</th><th className={`${th} text-right`}>Open (t)</th><th className={th}>Due</th><th className={th}>Status</th><th className={th}>Changed</th><th className={th}><span className="sr-only">Edit</span></th></tr>
             }>
               {orders.map((o) => (
                 <tr key={`${o.order_no}/${o.item_no}`}>
-                  <td className={`${td} font-mono`}>{o.order_no}/{o.item_no}</td>
-                  <td className={`${td} font-mono`}>{o.ship_to ?? '—'}</td>
-                  <td className={`${td} text-right font-mono`}>{orderTons.format(o.tons)}</td>
-                  <td className={`${td} text-right font-mono font-semibold`}>{orderTons.format(o.open_tons)}</td>
-                  <td className={td}>{o.due_date}</td>
+                  <td className={`${td} tabular-nums`}>{o.order_no}/{o.item_no}</td>
+                  <td className={`${td} tabular-nums`}>{o.ship_to ?? '—'}</td>
+                  <td className={`${td} text-right tabular-nums`}>{orderTons.format(o.tons)}</td>
+                  <td className={`${td} text-right tabular-nums font-semibold`}>{orderTons.format(o.open_tons)}</td>
+                  <td className={`${td} whitespace-nowrap`}>{formatDay(o.due_date)}</td>
                   <td className={td}><Status value={o.status} /></td>
-                  <td className={td} title={o.updated_at ?? undefined}>
-                    {o.updated_at ? new Date(o.updated_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+                  <td className={`${td} whitespace-nowrap`}>
+                    {o.updated_at ? new Date(o.updated_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '—'}
                   </td>
                   <td className={td}>
-                    <button type="button" className={`${button} border-slate-300 bg-white hover:bg-slate-50`}
+                    <button type="button" className="btn btn-sm"
                       aria-label={`Edit sales order ${o.order_no}/${o.item_no}`}
                       disabled={editingOrder !== null} onClick={() => setEditingOrder(o)}>
                       Edit
@@ -176,30 +163,28 @@ function DetailRow({ p, master, views }: { p: Product; master: ProductMasterStat
           }>
             {lots.map((l) => (
               <tr key={l.lot_no}>
-                <td className={`${td} font-mono`}>{l.lot_no}</td>
-                <td className={`${td} text-right font-mono`}>{formatNumber(l.tons)}</td>
-                <td className={td}>{l.produced_date}</td>
-                <td className={td}>{l.release_date}</td>
+                <td className={`${td} tabular-nums`}>{l.lot_no}</td>
+                <td className={`${td} text-right tabular-nums`}>{formatNumber(l.tons)}</td>
+                <td className={`${td} whitespace-nowrap`}>{formatDay(l.produced_date)}</td>
+                <td className={`${td} whitespace-nowrap`}>{formatDay(l.release_date)}</td>
                 <td className={td}><Status value={l.status} /></td>
               </tr>
             ))}
           </MiniTable>
-          <MiniTable caption={`Group forecast — ${groupDisp} (monthly)`} empty="No forecast rows for this group" head={
+          <MiniTable caption={`Monthly forecast of the whole ${groupDisp} group`} empty="No forecast rows for this group" head={
             <tr><th className={th}>Month</th><th className={th}>Source</th><th className={`${th} text-right`}>Tons</th><th className={th}>Updated by</th></tr>
           }>
             {forecasts.map((f) => (
               <tr key={`${f.forecast_month}/${f.source}`}>
-                <td className={`${td} font-mono`}>{f.forecast_month.slice(0, 7)}</td>
-                <td className={td}>{f.source === 'manual' ? 'manual (overrides engine)' : 'engine'}</td>
-                <td className={`${td} text-right font-mono`}>{formatNumber(f.tons)}</td>
-                <td className={`${td} text-slate-400`}>{f.updated_by ?? '—'}</td>
+                <td className={`${td} whitespace-nowrap`}>{formatMonth(f.forecast_month)}</td>
+                <td className={td}>{f.source === 'manual' ? 'Manual, counts before the engine' : 'Forecast engine'}</td>
+                <td className={`${td} text-right tabular-nums`}>{formatNumber(f.tons)}</td>
+                <td className={td}>{f.updated_by ?? '—'}</td>
               </tr>
             ))}
           </MiniTable>
         </div>
-        <p className="mt-2 text-[11px] text-slate-400">
-          Last change: {p.updated_by} · {new Date(p.updated_at).toLocaleDateString('en-GB')}
-        </p>
+        <p className="mt-2 text-xs text-slate-600">Last change: {p.updated_by}, {new Date(p.updated_at).toLocaleDateString('en-GB', { dateStyle: 'medium' })}</p>
       </td>
     </tr>
   );
@@ -212,15 +197,33 @@ function SortableTh({ label, column, sort, onSort, right = false }: {
 }) {
   const active = sort?.column === column;
   return (
-    <th className={`py-3 px-4 ${right ? 'text-right' : ''}`} aria-sort={active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+    <th className={`px-3 py-2.5 align-bottom ${right ? 'text-right' : ''}`} aria-sort={active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
       <button type="button"
-        className={`inline-flex items-center gap-0.5 uppercase tracking-wider text-[11px] font-semibold ${active ? 'text-sky-700' : 'hover:text-slate-700'}`}
+        className={`inline-flex items-end gap-0.5 text-xs font-medium ${right ? 'text-right' : 'text-left'} ${active ? 'text-ube-700' : 'text-slate-600 hover:text-slate-900'}`}
         onClick={() => onSort(column)}>
         {label}
         {active && (sort!.dir === 'asc' ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />)}
       </button>
     </th>
   );
+}
+
+const noteStyle = (ok: boolean) => `border-b border-slate-200 px-5 py-2.5 text-[13px] ${ok ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-800'}`;
+
+interface Published {
+  rows: number;
+  groups: string[];
+  first_month: string | null;
+  last_month: string | null;
+  inserted: number;
+  updated: number;
+}
+
+/** What an update of the monthly forecast brought. */
+function published(source: string, report: Published, unknown: string[]): string {
+  const { rows, groups, first_month: first, last_month: last, inserted, updated } = report;
+  return `${source}: ${plural(rows, 'monthly forecast')} for ${groups.join(', ') || 'no group'}${first && last ? `, ${formatMonth(first)} to ${formatMonth(last)}` : ''}; `
+    + `${formatRounded(inserted)} new, ${formatRounded(updated)} updated.${unknown.length ? ` Not a plant group: ${unknown.join(', ')}.` : ''}`;
 }
 
 // Product master: every SAP material with its group, minimum stock and the
@@ -248,8 +251,7 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
       const r = await publishEngineForecast();
       setEngineNote({
         ok: true,
-        text: `${r.rows} engine rows for ${r.groups.join(', ')} (${r.first_month} to ${r.last_month}) · ${r.inserted} new, ${r.updated} updated`
-          + (r.skipped_grades.length ? ` · not a plant group: ${r.skipped_grades.join(', ')}` : ''),
+        text: published('From the forecast engine', r, r.skipped_grades),
       });
       await views.refresh();
     } catch (err) {
@@ -267,8 +269,7 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
       const r = await publishSaleForecast();
       setSaleNote({
         ok: true,
-        text: `${r.rows} manual rows for ${r.groups.join(', ')} (${r.first_month} to ${r.last_month}) · ${r.inserted} new, ${r.updated} updated`
-          + (r.skipped_segments.length ? ` · not a plant group: ${r.skipped_segments.join(', ')}` : ''),
+        text: published('From the Sale forecast', r, r.skipped_segments),
       });
       await views.refresh();
     } catch (err) {
@@ -332,89 +333,83 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
   const sortOn = (column: ProductSortColumn) => setSort((current) => nextSort(column, current));
 
   return (
-    <section className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-      <div className="p-6 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Package className="w-5 h-5 text-blue-600" />
-            <h2 className="text-lg font-bold text-slate-800">Product Master</h2>
-          </div>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            {activeCount} active of {master.products.length} products · plant rules stay on the product group ·
-            a product that is no longer sold is deactivated, never deleted
+    <section className="card overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5 pt-4">
+        <div className="min-w-[min(100%,20rem)] flex-1">
+          <h2 className="panel-title">Products</h2>
+          <p className="panel-note">
+            {activeCount} active of {master.products.length}. Open a row for its orders, lots and forecast. A product that is no longer sold is
+            deactivated, not deleted.
           </p>
-          <p className="text-[11px] text-slate-400 mt-0.5">
+          <p className="mt-1 text-xs leading-5 text-slate-600">
             {views.loading
-              ? 'Loading planning data…'
-              : `Stock is ${views.stock?.snapshot_date ? `the snapshot of ${views.stock.snapshot_date}` : 'not imported yet'} · a Stock adjust value wins over it (enter one when the system data is not in yet)${adjustmentCount ? ` · ${adjustmentCount} hand adjustment${adjustmentCount === 1 ? '' : 's'} active` : ''} · ${views.lots.filter((l) => l.status === 'in_qc').length} lots in QC · ${views.orders.filter((o) => o.status === 'open').length} open orders · expand a row for its details`}
+              ? 'Loading the planning data'
+              : `${views.stock?.snapshot_date ? `Stock of ${formatDay(views.stock.snapshot_date)}` : 'No stock imported yet'}. A value under Stock adjust replaces it in the plan${adjustmentCount ? ` (${adjustmentCount} active)` : ''}.`}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input type="search" aria-label="Search material or description" placeholder="Search material or description…"
-              className={`${input} w-56 pl-7`} value={query} onChange={(e) => setQuery(e.target.value)} />
-          </span>
-          <select aria-label="Filter by group" className={input} value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
-            <option value="">All groups</option>
-            {master.groups.map((g) => (
-              <option key={g.id} value={g.id}>{g.disp}</option>
-            ))}
-          </select>
-          <label className="flex items-center gap-1.5 text-slate-600">
-            <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-            Show inactive
-          </label>
-          <label className="flex items-center gap-1.5 text-slate-600" title="Only products whose effective stock (adjustment wins) sits below their minimum">
-            <input type="checkbox" checked={belowMinOnly} onChange={(e) => setBelowMinOnly(e.target.checked)} />
-            Below minimum only
-          </label>
-          <span className="text-slate-400">{shown.length} of {master.products.length} shown</span>
-          <button className={`${button} bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100 inline-flex items-center gap-1`}
-            onClick={() => void updateFromEngine()} disabled={publishing} title="Publish the forecast engine's monthly group forecast as engine rows (manual rows keep overriding them)">
-            <Sparkles className={`w-3.5 h-3.5 ${publishing ? 'animate-pulse' : ''}`} />
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn btn-sm" onClick={() => void updateFromEngine()} disabled={publishing}
+            title="Take the monthly forecast of the trained models; amounts entered by hand still count before it">
             {publishing ? 'Updating…' : 'Update from forecast engine'}
           </button>
-          <button className={`${button} bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100 inline-flex items-center gap-1`}
-            onClick={() => void updateFromSaleForecast()} disabled={salePublishing}
-            title="Import the client's Sale forecast (Product Status workbook) as manual group forecasts - the planner's own demand, overriding the engine's forecast">
-            <FileSpreadsheet className={`w-3.5 h-3.5 ${salePublishing ? 'animate-pulse' : ''}`} />
+          <button type="button" className="btn btn-sm" onClick={() => void updateFromSaleForecast()} disabled={salePublishing}
+            title="Take the Sale forecast of the Product Status workbook as the planner's own amounts, which count before the engine's">
             {salePublishing ? 'Importing…' : 'Update from Sale forecast'}
           </button>
-          <button className={`${button} bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200 inline-flex items-center gap-1`}
-            onClick={() => void master.refresh()} disabled={master.loading}>
-            <RefreshCw className={`w-3.5 h-3.5 ${master.loading ? 'animate-spin' : ''}`} /> Refresh
+          <button type="button" className="btn btn-sm" onClick={() => void master.refresh()} disabled={master.loading}>
+            <RefreshCw className={`h-3.5 w-3.5 ${master.loading ? 'animate-spin' : ''}`} aria-hidden="true" />Refresh
           </button>
-          <button className={`${button} bg-blue-600 border-blue-600 text-white hover:bg-blue-500 inline-flex items-center gap-1`}
-            onClick={() => setAdding(true)} disabled={adding || master.groups.length === 0}>
-            <Plus className="w-3.5 h-3.5" /> Add product
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => setAdding(true)} disabled={adding || master.groups.length === 0}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add product
           </button>
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200 px-5 pb-4 pt-3 text-[13px] text-slate-700">
+        <span className="relative max-sm:w-full">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" aria-hidden="true" />
+          <input type="search" aria-label="Search material or description" placeholder="Material or description"
+            className="field w-full py-1.5 pl-8 text-[13px] sm:w-64" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </span>
+        <select aria-label="Filter by group" className="field py-1.5 text-[13px]" value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)}>
+          <option value="">All groups</option>
+          {master.groups.map((g) => (
+            <option key={g.id} value={g.id}>{g.disp}</option>
+          ))}
+        </select>
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" className="accent-ube-600" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
+          Show inactive
+        </label>
+        <label className="flex items-center gap-1.5" title="Only products whose stock, with the adjustment, is below their minimum">
+          <input type="checkbox" className="accent-ube-600" checked={belowMinOnly} onChange={(e) => setBelowMinOnly(e.target.checked)} />
+          Below minimum only
+        </label>
+        <span className="text-xs text-slate-600 sm:ml-auto">{shown.length} of {master.products.length} shown</span>
+      </div>
 
       {engineNote && (
-        <p role={engineNote.ok ? 'status' : 'alert'} className={`px-6 py-2 text-xs border-b border-slate-200 ${engineNote.ok ? 'text-emerald-700 bg-emerald-50/50' : 'text-rose-600 bg-rose-50/50'}`}>
+        <p role={engineNote.ok ? 'status' : 'alert'} className={noteStyle(engineNote.ok)}>
           {engineNote.ok ? engineNote.text : `Could not update from the forecast engine: ${engineNote.text}`}
         </p>
       )}
       {saleNote && (
-        <p role={saleNote.ok ? 'status' : 'alert'} className={`px-6 py-2 text-xs border-b border-slate-200 ${saleNote.ok ? 'text-emerald-700 bg-emerald-50/50' : 'text-rose-600 bg-rose-50/50'}`}>
+        <p role={saleNote.ok ? 'status' : 'alert'} className={noteStyle(saleNote.ok)}>
           {saleNote.ok ? saleNote.text : `Could not update from the Sale forecast: ${saleNote.text}`}
         </p>
       )}
       {views.error && (
-        <p role="alert" className="px-6 py-2 text-xs text-rose-600 bg-rose-50/50 border-b border-slate-200">
+        <p role="alert" className={noteStyle(false)}>
           Could not load the planning data: {views.error}
         </p>
       )}
 
       {adding && <AddProductForm master={master} onDone={() => setAdding(false)} />}
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs text-slate-700">
-          <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+      <div className="table-scroll">
+        <table className="w-full min-w-[960px] text-left text-[13px] text-slate-700">
+          <thead className="border-b border-slate-200 bg-slate-50">
             <tr>
-              <th className="py-3 px-3"><span className="sr-only">Details</span></th>
+              <th className="w-12 px-3"><span className="sr-only">Details</span></th>
               <SortableTh label="Material" column="material" sort={sort} onSort={sortOn} />
               <SortableTh label="Description" column="description" sort={sort} onSort={sortOn} />
               <SortableTh label="Group" column="group" sort={sort} onSort={sortOn} />
@@ -424,14 +419,14 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
               <SortableTh label="In QC (t)" column="in_qc" sort={sort} onSort={sortOn} right />
               <SortableTh label="Open orders (t)" column="open_orders" sort={sort} onSort={sortOn} right />
               <SortableTh label="Status" column="status" sort={sort} onSort={sortOn} />
-              <th className="py-3 px-4 text-right">Action</th>
+              <th className="px-3"><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200">
+          <tbody className="divide-y divide-slate-100">
             {master.error ? (
-              <tr><td colSpan={11} className="py-8 text-center text-rose-600">Could not load the product master: {master.error}</td></tr>
+              <tr><td colSpan={11} className="py-8 text-center text-rose-700">Could not load the product master: {master.error}</td></tr>
             ) : shown.length === 0 ? (
-              <tr><td colSpan={11} className="py-8 text-center text-slate-400">{master.loading ? 'Loading products…' : 'No products to show'}</td></tr>
+              <tr><td colSpan={11} className="py-8 text-center text-slate-600">{master.loading ? 'Loading the products' : 'No products to show'}</td></tr>
             ) : (
               shown.map((p) => {
                 const isEditing = editing === p.material_no && draft !== null;
@@ -441,86 +436,80 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
                 const isExpanded = expanded === p.material_no;
                 return (
                   <Fragment key={p.material_no}>
-                    <tr className={p.is_active ? 'hover:bg-slate-50/80' : 'bg-slate-50 text-slate-400'}>
-                      <td className="py-2.5 px-3 text-center">
-                        <button aria-expanded={isExpanded} aria-label={`Details of ${p.material_no}`}
-                          className="p-1 rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                    <tr className={p.is_active ? 'hover:bg-slate-50' : 'bg-slate-50 text-slate-500'}>
+                      <td className="py-2 pl-3 text-center">
+                        <button type="button" aria-expanded={isExpanded} aria-label={`Details of ${p.material_no}`}
+                          className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
                           onClick={() => setExpanded(isExpanded ? null : p.material_no)}>
                           {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                         </button>
                       </td>
-                      <td className="py-2.5 px-4 font-mono font-semibold">{p.material_no}</td>
-                      <td className="py-2.5 px-4">
+                      <td className="whitespace-nowrap px-3 py-2 font-medium tabular-nums text-slate-900">{p.material_no}</td>
+                      <td className="px-3 py-2">
                         {isEditing ? (
                           <input aria-label={`Description of ${p.material_no}`} className={`${input} w-full`} value={draft.description}
                             onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
                         ) : p.description}
-                        {rowError?.material === p.material_no && <p role="alert" className="text-rose-600 mt-1">{rowError.text}</p>}
+                        {rowError?.material === p.material_no && <p role="alert" className="mt-1 text-xs text-rose-700">{rowError.text}</p>}
                       </td>
-                      <td className="py-2.5 px-4">
+                      <td className="whitespace-nowrap px-3 py-2">
                         {isEditing ? (
                           <GroupSelect label={`Group of ${p.material_no}`} groups={master.groups} value={draft.group_code}
                             onChange={(v) => setDraft({ ...draft, group_code: v })} />
-                        ) : groupName(p.group_code)}
+                        ) : <GroupName group={p.group_code}>{groupName(p.group_code)}</GroupName>}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono">
+                      <td className="px-3 py-2 text-right tabular-nums">
                         {isEditing ? (
                           <input aria-label={`Minimum stock of ${p.material_no}`} className={`${input} w-24 text-right`} inputMode="decimal"
                             value={draft.min_stock_tons} onChange={(e) => setDraft({ ...draft, min_stock_tons: e.target.value })} />
                         ) : formatNumber(p.min_stock_tons)}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono">
+                      <td className="px-3 py-2 text-right tabular-nums">
                         {views.loading ? '…' : fig.base === null ? '—' : (
                           <span className={fig.adjust === null && short ? 'text-rose-600 font-bold' : ''}>
                             {formatNumber(fig.base)}
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono">
+                      <td className="px-3 py-2 text-right tabular-nums">
                         {isEditing ? (
                           <input aria-label={`Stock adjust of ${p.material_no}`} className={`${input} w-24 text-right`} inputMode="decimal"
                             placeholder="—"
                             title="Hand-entered stock: the plan uses this instead of the Stock column (clear it to fall back)"
                             value={draft.adjust_tons} onChange={(e) => setDraft({ ...draft, adjust_tons: e.target.value })} />
                         ) : views.loading ? '…' : fig.adjust === null ? (
-                          <span className="text-slate-300">—</span>
+                          <span className="text-slate-500">—</span>
                         ) : (
                           <span title="Hand-entered stock: the plan uses this instead of the Stock column (Edit the row and clear it to fall back)"
-                            className={short ? 'text-rose-600 font-bold' : 'font-bold text-sky-700'}>
+                            className={short ? 'text-rose-600 font-bold' : 'font-bold text-ube-700'}>
                             {formatNumber(fig.adjust)}
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono">
+                      <td className="px-3 py-2 text-right tabular-nums">
                         {views.loading ? '…' : fig.inQcTons === 0 ? '—' : formatNumber(fig.inQcTons)}
                       </td>
-                      <td className="py-2.5 px-4 text-right">
+                      <td className="whitespace-nowrap px-3 py-2 text-right">
                         {views.loading ? '…' : fig.openTons === 0 ? '—' : (
                           <>
-                            <span className="font-mono">{formatNumber(fig.openTons)}</span>
-                            <span className="block text-[10px] text-slate-400">next due {fig.nextDue}</span>
+                            <span className="tabular-nums">{formatNumber(fig.openTons)}</span>
+                            {fig.nextDue && <span className="block text-xs text-slate-600">next due {formatDay(fig.nextDue)}</span>}
                           </>
                         )}
                       </td>
-                      <td className="py-2.5 px-4">
-                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${p.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-500'}`}>
-                          {p.is_active ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1.5">
+                      <td className="px-3 py-2">{p.is_active ? 'Active' : <span className="chip bg-slate-200 text-slate-700">Inactive</span>}</td>
+                      <td className="space-x-1.5 whitespace-nowrap py-2 pl-3 pr-5 text-right">
                         {isEditing ? (
                           <>
-                            <button className={`${button} bg-blue-600 border-blue-600 text-white hover:bg-blue-500`} disabled={saving}
+                            <button type="button" className="btn btn-sm btn-primary" disabled={saving}
                               onClick={() => void saveEdit(p)}>{saving ? 'Saving…' : 'Save'}</button>
-                            <button className={`${button} bg-white border-slate-300 text-slate-600 hover:bg-slate-100`}
-                              onClick={() => setEditing(null)}>Cancel</button>
+                            <button type="button" className="btn btn-sm" onClick={() => setEditing(null)}>Cancel</button>
                           </>
                         ) : (
                           <>
-                            <button className={`${button} bg-white border-slate-300 text-slate-700 hover:bg-slate-100`}
-                              onClick={() => startEdit(p)} disabled={saving}>Edit</button>
-                            <button className={`${button} bg-white ${p.is_active ? 'border-rose-200 text-rose-600 hover:bg-rose-50' : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'}`}
-                              onClick={() => void toggleActive(p)} disabled={saving}>
+                            <button type="button" className="btn btn-sm" onClick={() => startEdit(p)} disabled={saving}>Edit</button>
+                            <button type="button" onClick={() => void toggleActive(p)} disabled={saving}
+                              className={`btn btn-sm border-transparent bg-transparent text-slate-600 ${p.is_active ? 'hover:border-rose-200 hover:bg-white hover:text-rose-700' : 'hover:border-slate-300 hover:bg-white hover:text-slate-900'}`}>
                               {p.is_active ? 'Deactivate' : 'Reactivate'}
                             </button>
                           </>

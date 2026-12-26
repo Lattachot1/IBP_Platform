@@ -2,21 +2,24 @@ import { describe, expect, it } from 'vitest';
 
 import {
   addCleaning,
+  campaignAt,
   campaignStarts,
   cleaningAt,
-  conflictCount,
   conflictDaysOf,
   draftFromResult,
+  dropPosition,
   horizonOf,
+  moveCampaign,
   normalize,
   removeCampaign,
+  resizeAndShift,
   resizeCampaign,
   setCampaignGrade,
+  setCampaignPair,
   splitCampaign,
-  swapCampaign,
   type Draft,
 } from './manualPlan';
-import { SAMPLE_PLAN } from './samplePlan';
+import { SAMPLE_PLAN } from './testPlan';
 import type { OptimizeResult } from '@/features/optimize/types';
 
 // 28-day draft: BR150 10d | VCR617 10d | BR150L 8d, BR grades on RX1-2
@@ -91,11 +94,14 @@ describe('normalize', () => {
 describe('campaign edits keep the horizon filled', () => {
   const edits: [string, (d: Draft) => Draft][] = [
     ['resize', (d) => resizeCampaign(d, 0, 15)],
-    ['swap', (d) => swapCampaign(d, 1, 1)],
     ['split', (d) => splitCampaign(d, 0, 'BR150B')],
     ['remove first', (d) => removeCampaign(d, 0)],
     ['remove middle', (d) => removeCampaign(d, 1)],
     ['set grade', (d) => setCampaignGrade(d, 1, 'BR150')],
+    ['move', (d) => moveCampaign(d, 2, 0)],
+    ['longer, later ones move', (d) => resizeAndShift(d, 0, 14)],
+    ['shorter, later ones move', (d) => resizeAndShift(d, 1, 3)],
+    ['set pair', (d) => setCampaignPair(d, 0, 'RX3-4')],
   ];
 
   it.each(edits)('%s', (_, edit) => {
@@ -123,16 +129,62 @@ describe('resizeCampaign', () => {
   });
 });
 
-describe('swapCampaign', () => {
-  it('moves the pair plan along with its campaign', () => {
-    const d = swapCampaign(base, 1, 1);
-    expect(d.campaigns.map((c) => c.grade)).toEqual(['BR150', 'BR150L', 'VCR617']);
-    expect(d.pair_plan[1]).toEqual({ campaign: 1, offset: 3, pair: 'RX3-4' });
+describe('resizeAndShift', () => {
+  it('moves the later campaigns along and shortens the last one', () => {
+    expect(resizeAndShift(base, 0, 14).campaigns.map((c) => c.days)).toEqual([14, 10, 4]);
   });
 
-  it('ignores a swap past either end', () => {
-    expect(swapCampaign(base, 0, -1)).toBe(base);
-    expect(swapCampaign(base, 2, 1)).toBe(base);
+  it('drops campaigns that are pushed past the end', () => {
+    const d = resizeAndShift(base, 0, 20);
+    expect(d.campaigns).toEqual([{ grade: 'BR150', days: 20 }, { grade: 'VCR617', days: 8 }]);
+    expect(d.pair_plan).toEqual([{ campaign: 0, offset: 0, pair: 'RX1-2' }]);
+  });
+
+  it('gives freed days to the last campaign', () => {
+    expect(resizeAndShift(base, 1, 4).campaigns.map((c) => c.days)).toEqual([10, 4, 14]);
+  });
+});
+
+describe('moveCampaign', () => {
+  it('takes the pair plan along', () => {
+    const d = moveCampaign(base, 2, 0);
+    expect(d.campaigns.map((c) => c.grade)).toEqual(['BR150L', 'BR150', 'VCR617']);
+    expect(d.pair_plan).toEqual([{ campaign: 0, offset: 3, pair: 'RX3-4' }, { campaign: 1, offset: 0, pair: 'RX1-2' }]);
+  });
+
+  it('leaves neighbours of the same grade apart until the drag ends', () => {
+    const d: Draft = { cleanings: [], pair_plan: [], campaigns: [
+      { grade: 'BR150', days: 4 }, { grade: 'BR150L', days: 5 }, { grade: 'BR150', days: 3 },
+    ] };
+    const moved = moveCampaign(d, 1, 2);
+    expect(moved.campaigns.map((c) => c.days)).toEqual([4, 3, 5]);
+    expect(normalize(moved).campaigns.map((c) => c.days)).toEqual([7, 5]);
+  });
+
+  it('stays inside the sequence', () => {
+    expect(moveCampaign(base, 0, -2)).toBe(base);
+    expect(moveCampaign(base, 0, 9).campaigns[2].grade).toBe('BR150');
+  });
+});
+
+describe('dropPosition', () => {
+  it('changes places once the middle passes the middle of a neighbour', () => {
+    // middles: 5, 15, 24
+    expect([0, 9, 11, 18, 20].map((days) => dropPosition(base, 0, days))).toEqual([0, 0, 1, 1, 2]);
+    expect([0, -8, -10, -20].map((days) => dropPosition(base, 2, days))).toEqual([2, 2, 1, 0]);
+  });
+});
+
+describe('setCampaignPair', () => {
+  it('changes one campaign and leaves the next on its pair', () => {
+    const d = setCampaignPair({ ...base, pair_plan: [{ campaign: 0, offset: 0, pair: 'RX1-2' }] }, 0, 'RX3-4');
+    expect(d.pair_plan).toEqual([{ campaign: 0, offset: 0, pair: 'RX3-4' }, { campaign: 1, offset: 0, pair: 'RX1-2' }]);
+  });
+});
+
+describe('campaignAt', () => {
+  it('finds the campaign of a day', () => {
+    expect([0, 9, 10, 27].map((day) => campaignAt(base, day))).toEqual([0, 0, 1, 2]);
   });
 });
 
@@ -208,11 +260,5 @@ describe('conflicts', () => {
   it('collects the days of conflict-level checks only', () => {
     expect(Array.from(conflictDaysOf(evaluated)).sort((a, b) => a - b)).toEqual([3, 4, 11]);
     expect(conflictDaysOf(null).size).toBe(0);
-  });
-
-  it('prefers the backend conflict count when present', () => {
-    expect(conflictCount(evaluated)).toBe(2);
-    expect(conflictCount({ ...evaluated, conflicts: 5 })).toBe(5);
-    expect(conflictCount(null)).toBe(0);
   });
 });

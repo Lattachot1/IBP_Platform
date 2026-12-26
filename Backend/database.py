@@ -24,7 +24,9 @@ from typing import Any, Optional
 
 log = logging.getLogger("ibp.database")
 
-# Idempotent schema guard, byte-equivalent to the legacy Go runtime DDL
+# Idempotent schema guard. EnableOT and ExtraCostTHB are no longer used (the
+# plant has no overtime): the columns stay so existing databases keep working,
+# new rows take their default 0, and reads skip old overtime scenarios.
 SCHEMA_SQL = """
 IF OBJECT_ID(N'dbo.Scenarios', N'U') IS NULL
 BEGIN
@@ -51,19 +53,20 @@ END;
 _INSERT_SQL = """
 INSERT INTO dbo.Scenarios (
     ScenarioName, BaseDemand, DemandChangePct, ForecastDemand, CapacityLimit,
-    EnableOT, ActualProduce, ShortageQty, ServiceLevelPct, RevenueTHB,
-    ExtraCostTHB, ConstraintStatus, CreatedBy, CreatedAt
+    ActualProduce, ShortageQty, ServiceLevelPct, RevenueTHB,
+    ConstraintStatus, CreatedBy, CreatedAt
 )
 OUTPUT INSERTED.ScenarioID, INSERTED.CreatedAt
-VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
 """
 
 _SELECT_TOP_SQL = """
 SELECT TOP 10
     ScenarioID, ScenarioName, BaseDemand, DemandChangePct, ForecastDemand, CapacityLimit,
-    EnableOT, ActualProduce, ShortageQty, ServiceLevelPct, RevenueTHB, ExtraCostTHB,
+    ActualProduce, ShortageQty, ServiceLevelPct, RevenueTHB,
     ConstraintStatus, CreatedBy, CreatedAt
 FROM dbo.Scenarios
+WHERE EnableOT = 0
 ORDER BY CreatedAt DESC;
 """
 
@@ -225,9 +228,9 @@ def insert_scenario(values: dict) -> tuple:
         with conn.cursor() as cursor:
             cursor.execute(_INSERT_SQL, (
                 values["scenario_name"], values["base_demand"], values["demand_change_pct"],
-                values["forecast_demand"], values["capacity_limit"], values["enable_ot"],
+                values["forecast_demand"], values["capacity_limit"],
                 values["actual_produce"], values["shortage_qty"], values["service_level_pct"],
-                values["revenue_thb"], values["extra_cost_thb"], values["constraint_status"],
+                values["revenue_thb"], values["constraint_status"],
                 values["created_by"], values["created_at"],
             ))
             scenario_id, created_at = cursor.fetchone()
@@ -263,12 +266,10 @@ def fetch_top_scenarios(limit: int = 10) -> list:
                     "demand_change_pct": float(row["DemandChangePct"]),
                     "forecast_demand": float(row["ForecastDemand"]),
                     "capacity_limit": float(row["CapacityLimit"]),
-                    "enable_ot": bool(row["EnableOT"]),
                     "actual_produce": float(row["ActualProduce"]),
                     "shortage_qty": float(row["ShortageQty"]),
                     "service_level_pct": float(row["ServiceLevelPct"]),
                     "revenue_thb": float(row["RevenueTHB"]),
-                    "extra_cost_thb": float(row["ExtraCostTHB"]),
                     "constraint_status": row["ConstraintStatus"],
                     "created_by": row["CreatedBy"],
                     "created_at": created_at,

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyFilterSort, figuresOf, nextSort } from './productTable';
+import { applyFilterSort, byNeed, figuresOf, nextSort } from './productTable';
 import type { PlanningFiguresSource } from './productTable';
-import type { Product } from './types';
+import type { Product, SalesOrder } from './types';
 
 const product = (material_no: string, group_code: string, overrides: Partial<Product> = {}): Product => ({
   material_no,
@@ -54,6 +54,18 @@ describe('figuresOf', () => {
     expect(fig.inQcTons).toBe(40);
     expect(fig.openTons).toBe(300);
     expect(fig.nextDue).toBe('2026-11-12');
+  });
+});
+
+describe('byNeed', () => {
+  it('puts open orders first, the earliest due on top, and closed ones after them, the latest on top', () => {
+    const order = (order_no: string, due_date: string, status: SalesOrder['status']): SalesOrder =>
+      ({ order_no, item_no: 1, material_no: '990101', tons: 10, shipped_tons: 0, open_tons: 10, due_date, status, ship_to: null });
+    const orders = [
+      order('A', '2026-03-06', 'closed'), order('B', '2026-12-30', 'open'), order('C', '2026-05-01', 'cancelled'), order('D', '2026-12-12', 'open'), order('E', '2026-12-12', 'open'),
+    ];
+    expect(byNeed(orders).map((o) => o.order_no)).toEqual(['D', 'E', 'B', 'C', 'A']);
+    expect(orders[0].order_no).toBe('A');
   });
 });
 

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 
 from optimization import engine as optimization_engine
 from optimization import manual as optimization_manual
+from optimization.changes import ChangeError
 from optimization.planning import MonthlyDemandError
 from optimization.product_split import ProductDemandError
 from optimization.schemas import EvaluateRequest, OptimizeRequest
@@ -24,7 +25,9 @@ def handle_catalog() -> dict:
 
     `unassigned` lists active products whose group is no longer in
     plant_config.yaml: they cannot be planned until they are moved to an
-    existing group (PATCH /api/v1/products/{material_no}).
+    existing group (PATCH /api/v1/products/{material_no}). `rules` are the
+    figures a plan is edited by: which grade may follow which, shortest runs,
+    cleaning and QC days.
     """
     groups = optimization_engine.plant_groups()
     try:
@@ -45,7 +48,7 @@ def handle_catalog() -> dict:
             by_group[product.group_code]["products"].append(entry)
         else:
             unassigned.append(dict(entry, group_code=product.group_code))
-    return {"groups": list(by_group.values()), "unassigned": unassigned}
+    return {"groups": list(by_group.values()), "unassigned": unassigned, "rules": optimization_engine.plant_rules()}
 
 
 def _reject_non_finite(values: dict) -> None:
@@ -83,15 +86,21 @@ def handle_optimize(req: OptimizeRequest) -> dict:
     (stock, QC lots, open orders, monthly forecast; database or the mock
     set in memory mode) instead of `demand`, and adds a `planning` section
     plus `days[].products`. A configured database that is down -> 503.
+
+    `changes` (what-if) makes the best plan for a plant stop, a late
+    butadiene delivery, moved or new orders, other demand or slower QC;
+    see optimization/changes.py.
     """
     _validate_request(req)
     try:
         return optimization_engine.solve(req.model_dump())
-    except (ProductDemandError, MonthlyDemandError) as exc:
+    except (ProductDemandError, MonthlyDemandError, ChangeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except products.StoreUnavailable:
         log.exception("[Database] Planning data: optimize could not load its inputs")
         raise HTTPException(status_code=503, detail="Database unavailable: could not load the planning data")
+    except ValueError as exc:           # start_from does not fit the plan
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/api/v1/optimize/evaluate")
@@ -102,11 +111,12 @@ def handle_optimize_evaluate(req: EvaluateRequest) -> dict:
     reactor-pair plan. Answers in the solver's response shape with
     `checks` of level "conflict" for every broken rule, so the page draws
     the edited plan with the same Gantt and highlights the offending days.
+    With `changes` it shows what they do to the plan when it is kept.
     """
     _validate_request(req)
     try:
         return optimization_manual.evaluate(req.model_dump())
-    except (ProductDemandError, MonthlyDemandError) as exc:
+    except (ProductDemandError, MonthlyDemandError, ChangeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except products.StoreUnavailable:
         log.exception("[Database] Products: evaluate could not load the product master")

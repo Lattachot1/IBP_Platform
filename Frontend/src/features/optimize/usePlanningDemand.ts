@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 
 import { describeFailure, getJson } from '@/lib/apiClient';
-import { demandError, demandMonths, type DemoScenario, type MonthlyDemand, type PlanForm } from './planForm';
+import { demandError, demandMonths, type MonthlyDemand, type PlanForm } from './planForm';
 
 interface ProductDemandCell {
   month: string;
@@ -19,29 +19,25 @@ interface DemandProduct {
   months: ProductDemandCell[];
 }
 
+/** The forecast of some months, for the products expected to sell more than is ordered. */
+function forecastOf(products: DemandProduct[], months: string[]): MonthlyDemand {
+  const demand: MonthlyDemand = {};
+  for (const month of months) {
+    demand[month] = {};
+    for (const product of products) {
+      const cell = product.months.find((candidate) => candidate.month === month);
+      if (cell && cell.tons !== null && cell.tons > cell.ordered_tons) demand[month][product.material_no] = String(cell.tons);
+    }
+  }
+  return demand;
+}
+
 function fetchProducts(first: string, months: number) {
   return getJson<DemandProduct[]>(`/api/v1/product-demand-grid?start_month=${first.slice(0, 7)}&months=${months}`);
 }
 
-export async function makeScenarioDemand({ form, gradeDemand }: DemoScenario): Promise<PlanForm> {
-  const months = demandMonths(form);
-  const products = await fetchProducts(months[0], months.length);
-  const monthlyDemand: MonthlyDemand = {};
-  for (const product of products) {
-    for (const cell of product.months) {
-      const total = Number(gradeDemand[cell.month]?.[product.group_code] ?? 0);
-      const extra = Math.max(0, total - cell.group_ordered_tons) * cell.forecast_share;
-      if (extra > 0) {
-        (monthlyDemand[cell.month] ??= {})[product.material_no] = String(
-          Math.round((cell.ordered_tons + extra) * 1000) / 1000,
-        );
-      }
-    }
-  }
-  return { ...form, monthlyDemand };
-}
-
-export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateAction<PlanForm>>) {
+/** The products with their orders and forecast per month, and the demand typed over them. Loads once `active`. */
+export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateAction<PlanForm>>, active = true) {
   const months = demandMonths(form);
   const [first] = months;
   const count = months.length;
@@ -51,7 +47,8 @@ export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateActi
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (fill = false) => {
+  /** `withForecast`: plan for the forecast as it is now, in place of every amount in the form */
+  const load = useCallback(async (withForecast = false) => {
     const seq = ++latest.current;
     setLoading(true);
     setError(null);
@@ -59,22 +56,7 @@ export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateActi
       const products = await fetchProducts(first, count);
       if (seq !== latest.current) return;
       setSnapshot({ scope, products });
-      if (fill) {
-        setForm((previous) => {
-          const previousMonths = demandMonths(previous);
-          if (previousMonths[0] !== first || previousMonths.length !== count) return previous;
-          const monthlyDemand = { ...previous.monthlyDemand };
-          for (const month of previousMonths) monthlyDemand[month] = {};
-          for (const product of products) {
-            for (const cell of product.months) {
-              if (cell.tons !== null && cell.tons > cell.ordered_tons) {
-                monthlyDemand[cell.month][product.material_no] = String(cell.tons);
-              }
-            }
-          }
-          return { ...previous, monthlyDemand };
-        });
-      }
+      if (withForecast) setForm((previous) => ({ ...previous, monthlyDemand: {}, withForecast: true }));
     } catch (err) {
       if (seq === latest.current) setError(describeFailure(err));
     } finally {
@@ -83,14 +65,32 @@ export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateActi
   }, [first, count, scope, setForm]);
 
   useEffect(() => {
+    if (!active) return;
     void load();
     return () => { latest.current += 1; };
-  }, [load]);
+  }, [load, active]);
+
+  // Months without amounts get the forecast: all of them once it is asked for, later those that come into the plan.
+  const missing = form.withForecast ? months.filter((month) => !form.monthlyDemand[month]).join() : '';
+  useEffect(() => {
+    if (!missing || snapshot?.scope !== scope) return;
+    const forecast = forecastOf(snapshot.products, missing.split(','));
+    setForm((previous) => ({ ...previous, monthlyDemand: { ...previous.monthlyDemand, ...forecast } }));
+  }, [missing, snapshot, scope, setForm]);
 
   const products = snapshot?.scope === scope ? snapshot.products : [];
   const floors: Record<string, Record<string, number>> = {};
   for (const product of products) {
     for (const cell of product.months) (floors[cell.month] ??= {})[product.material_no] = cell.ordered_tons;
+  }
+  let orderedTons = 0;
+  let plannedTons = 0;
+  for (const month of months) {
+    for (const [material, floor] of Object.entries(floors[month] ?? {})) {
+      const raw = form.monthlyDemand[month]?.[material]?.trim();
+      orderedTons += floor;
+      plannedTons += raw ? Number(raw) || 0 : floor;
+    }
   }
   const invalid = months.some((month) => Object.entries(form.monthlyDemand[month] ?? {}).some(
     ([material, raw]) => demandError(raw, floors[month]?.[material] ?? 0) !== null,
@@ -106,5 +106,12 @@ export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateActi
     }));
   }
 
-  return { months, products, floors, loading, error, invalid, load, update };
+  /** Back to the actual orders, without forecast or typed demand. */
+  function ordersOnly() {
+    setForm((previous) => ({ ...previous, monthlyDemand: {}, withForecast: false }));
+  }
+
+  return { months, products, floors, orderedTons, plannedTons, loading, error, invalid, forecastMissing: missing !== '', load, update, ordersOnly };
 }
+
+export type PlanningDemand = ReturnType<typeof usePlanningDemand>;

@@ -130,6 +130,8 @@ def test_plan_demand_keeps_order_due_dates_and_adds_only_the_month_end_remainder
     assert [(m["material_no"], m["not_yet_ordered"], m["deadline"]) for m in plan["forecast"]] == [
         ("990101", 150, "2026-11-30"),
     ]
+    # 2000 forecast - 800 ordered - 150 asked for: not required, but where spare output should go
+    assert sum(p["lookahead_tons"] for p in plan["products"]) == pytest.approx(1050)
     assert br150_cells(grid(start_month="2026-11", months=1).json()) == [(2000, "engine")]
 
 
@@ -159,6 +161,16 @@ def test_evaluator_keeps_month_end_beyond_the_previous_120_day_limit(memory_mode
     assert len(plan["days"]) == 151
     assert plan["planning"]["forecast"][0]["deadline"] == "2027-03-31"
 
+
+
+def test_order_tons_come_without_floating_point_noise(memory_mode):
+    seed_orders(*["910000000%d,10,990101,x,1,9001,%s,0,TO,2026/11/15,Open\n" % (i, tons)
+                  for i, tons in enumerate(("100.8", "50.4", "50.4", "0.1", "0.2"))])
+    product = next(p for p in client.get("/api/v1/product-demand-grid", params={"start_month": "2026-11", "months": 1}).json()
+                   if p["material_no"] == "990101")
+    assert (product["months"][0]["ordered_tons"], product["months"][0]["group_ordered_tons"]) == (201.9, 201.9)
+    cells = grid(start_month="2026-11", months=1).json()
+    assert [c["ordered_tons"] for c in cells if c["group_code"] == "BR150"] == [201.9]
 
 
 def test_product_grid_distributes_only_unordered_forecast_and_preserves_order_floors(memory_mode):

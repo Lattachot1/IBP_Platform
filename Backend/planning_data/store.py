@@ -10,7 +10,8 @@ Writes come from the importers and are all-or-nothing:
 - set_stock_adjustment is a hand-entered stock figure (not an import); it
   takes precedence over the imported snapshot and survives every import
 
-Without a database the memory store starts with the fictitious data of
+Without a database the memory store starts with the client's files
+(planning_data.client_files) or, without them, the fictitious data of
 sample_data/mock/ (imported through the same parsers).
 """
 
@@ -520,13 +521,26 @@ def memory_store() -> MemoryPlanningStore:
     with _memory_lock:
         if _memory_store is None:
             from optimization.engine import plant_groups
+            from planning_data import client_files
 
             store = MemoryPlanningStore()
-            index = {p.material_no: p for p in products.memory_store().list()}
-            load_mock_data(store, index, [g["id"] for g in plant_groups()])
-            log.warning("[Planning data] In-memory mode: loaded the fictitious sample_data/mock files")
+            product_store = products.memory_store()
+            if product_store.source == "client_files":
+                data = client_files.load()
+                client_files.write(data, product_store, store)
+                log.info("[Planning data] In-memory mode: loaded the client files, stock of %s", data.snapshot_date)
+            else:
+                index = {p.material_no: p for p in product_store.list()}
+                load_mock_data(store, index, [g["id"] for g in plant_groups()])
+                log.warning("[Planning data] In-memory mode: loaded the fictitious sample_data/mock files")
             _memory_store = store
         return _memory_store
+
+
+def set_memory_store(replacement: MemoryPlanningStore) -> None:
+    global _memory_store
+    with _memory_lock:
+        _memory_store = replacement
 
 
 def get_store():
