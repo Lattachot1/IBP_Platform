@@ -4,17 +4,17 @@ import { Lock } from 'lucide-react';
 import { HoverCard } from '@/components/ui/HoverCard';
 import { plural } from '@/lib/format';
 
-import { reactorDays, type ReactorDay } from '../designs/board';
-import type { Axis, ShowHover } from '../designs/charts';
-import { beforeOf } from '../designs/parts';
-import { useBoardDrag } from '../designs/useBoardDrag';
-import { DragImpact } from '../gantt/DragImpact';
-import { dispOf } from '../grades';
-import { CLEAN_DAYS, PAIRS, campaignAt, type Pair } from '../manualPlan';
-import type { PlanSession } from '../PlanSession';
-import { cleaningsOf, isFixed } from './facts';
-import type { Pick } from './pick';
-import { dates } from './words';
+import { reactorDays, type ReactorDay } from '../../designs/board';
+import type { Axis, ShowHover } from '../../designs/charts';
+import { beforeOf } from '../../designs/parts';
+import { useBoardDrag } from '../../designs/useBoardDrag';
+import { DragImpact } from '../../gantt/DragImpact';
+import { dispOf } from '../../grades';
+import { CLEAN_DAYS, PAIRS, campaignAt, type Pair } from '../../manualPlan';
+import type { PlanSession } from '../../PlanSession';
+import { cleaningsOf, isFixed } from '../facts';
+import type { Pick } from '../pick';
+import { dates } from '../words';
 
 export const LANE_H = 42;
 const FLOOR = LANE_H - 6;

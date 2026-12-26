@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, CalendarPlus, Redo2, Save, Undo2 } from 'lucide-react';
 
@@ -8,13 +8,13 @@ import { figuresOf } from '@/features/plans/figures';
 import { SavePlanDialog } from '@/features/plans/SavePlanDialog';
 import { SavedPlansMenu } from '@/features/plans/SavedPlansMenu';
 import { addDays } from '@/lib/dates';
-import { formatDay, formatMonth } from '@/lib/format';
+import { formatDay, formatMonth, plural } from '@/lib/format';
 
 import { PlanFigures, RulesBar } from '../designs/parts';
 import { PlanInputs } from '../PlanInputs';
 import type { PlanSession } from '../PlanSession';
 import type { Pick } from './pick';
-import { PlanTop } from './PlanTop';
+import { NoticeBar } from './round3/NoticeBar';
 
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && target.matches('input:not([type=range]):not([type=radio]), textarea, select');
 
@@ -54,15 +54,17 @@ export function usePlanTitle(session: PlanSession) {
 }
 
 /** A design as a whole page: it opens, saves and makes plans like the production plan page does. */
-export function LabFrame({ session, pick, back, ownRules, top, children }: {
+export function LabFrame({ session, pick, back, ownRules, Top, tells, children }: {
   session: PlanSession;
   pick: Pick;
   /** the way back to the tree; a test person does not get it */
   back: ReactNode;
   /** the design shows broken rules itself */
   ownRules: boolean;
-  /** today's facts and the receipt of the changes under the figures */
-  top: boolean;
+  /** the figures with today's facts and the receipt of the changes */
+  Top?: ComponentType<{ session: PlanSession; pick: Pick; children?: ReactNode }>;
+  /** it says what just happened, and offers the way back after "Discard changes" */
+  tells?: boolean;
   children: ReactNode;
 }) {
   const { plan, origin, edited, unsaved, editor, previous, solving } = session;
@@ -71,11 +73,16 @@ export function LabFrame({ session, pick, back, ownRules, top, children }: {
   const [saving, setSaving] = useState(false);
   useUndoKeys(session);
   const first = !origin && current.status === 'none';
+  function discard() {
+    const { at } = plan!;
+    editor.jump('reset');
+    if (tells) pick.say({ text: `${plural(at, 'change')} discarded.`, action: { label: at === 1 ? 'Bring it back' : 'Bring them back', run: () => editor.goTo(at) } });
+  }
   const undo = plan && (
     <div className="flex items-center gap-1.5">
       <button type="button" className="btn" disabled={plan.at === 0} onClick={() => editor.jump('undo')} title="Undo (Ctrl+Z)"><Undo2 className="h-4 w-4" aria-hidden="true" />Undo</button>
       <button type="button" className="btn" disabled={plan.at === plan.steps.length - 1} onClick={() => editor.jump('redo')} title="Redo (Ctrl+Y)"><Redo2 className="h-4 w-4" aria-hidden="true" />Redo</button>
-      <button type="button" className="btn" disabled={!edited} onClick={() => editor.jump('reset')}>Discard changes</button>
+      <button type="button" className="btn" disabled={!edited} onClick={discard}>Discard changes</button>
     </div>
   );
   return (
@@ -103,13 +110,14 @@ export function LabFrame({ session, pick, back, ownRules, top, children }: {
         {(inputs || solving || first || session.problem) && <PlanInputs session={session} open={inputs || first} onToggle={() => setInputs(!inputs)} />}
         {plan ? (
           <>
-            {top ? <PlanTop session={session} pick={pick}>{undo}</PlanTop> : <PlanFigures session={session} rules={false}>{undo}</PlanFigures>}
+            {Top ? <Top session={session} pick={pick}>{undo}</Top> : <PlanFigures session={session} rules={false}>{undo}</PlanFigures>}
             {children}
-            {!ownRules && !top && <RulesBar session={session} />}
+            {!ownRules && !Top && <RulesBar session={session} />}
           </>
         ) : <p className="card px-5 py-4 text-sm text-slate-600">{current.status === 'offline' ? `The plan could not be loaded: ${current.error}` : 'Loading the plan'}</p>}
       </div>
-      {saving && plan && <SavePlanDialog suggestedName={suggestedName} conflicts={figuresOf(plan.result, null).conflicts} makeCurrent={top && current.status === 'ready' ? false : undefined} onSave={session.save} onClose={() => setSaving(false)} />}
+      {tells && <NoticeBar pick={pick} />}
+      {saving && plan && <SavePlanDialog suggestedName={suggestedName} conflicts={figuresOf(plan.result, null).conflicts} makeCurrent={Top && current.status === 'ready' ? false : undefined} onSave={session.save} onClose={() => setSaving(false)} />}
     </PageShell>
   );
 }

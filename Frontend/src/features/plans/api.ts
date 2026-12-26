@@ -1,6 +1,6 @@
 /** Saved plans (/api/v1/plans), the solver and the evaluator. */
 
-import type { Draft } from '@/features/optimize/manualPlan';
+import type { Campaign, Draft, Pair } from '@/features/optimize/manualPlan';
 import type { OptimizeResult, PlanChanges, PlanRequest, PlanningKpis } from '@/features/optimize/types';
 import { deleteJson, getJson, postJson } from '@/lib/apiClient';
 
@@ -62,3 +62,63 @@ export const evaluatePlan = (request: PlanRequest, draft: Draft, { changes, arra
   postJson<OptimizeResult>('/api/v1/optimize/evaluate', {
     ...request, ...draft, arrange_reactors: arrange, changes: changes ?? request.changes ?? null,
   });
+
+/** A run the planner wants: a grade on these days (day indexes, both included). */
+export interface WishedRun {
+  grade: string;
+  first: number;
+  last: number;
+  /** it may lie this many days earlier or later */
+  slide?: number;
+  /** it may have started before `first`, or go on after `last` */
+  earlier?: boolean;
+  later?: boolean;
+  /** what may follow it; without it, anything the rules allow */
+  then?: string[];
+}
+
+export interface PlanChoice {
+  /** the schedule as the planner would make it; without it, the plan on screen with the run in `keep` */
+  campaigns?: Campaign[];
+  keep?: WishedRun;
+  /** by itself: the plan on screen, with the cleaning that starts on `was` started on another day */
+  cleaning?: { pair: Pair; was: number; start: number };
+}
+
+/** A plan that keeps every plant rule. */
+export interface ReadyPlan {
+  draft: Draft;
+  /** it is the choice itself; else other runs had to give way */
+  exact: boolean;
+  days_changed: number;
+  orders_on_time: number;
+  late_tons: number;
+  total_tons: number;
+}
+
+export interface ChoiceAnswer {
+  /** the choice as it is, and the rules it breaks */
+  orders_on_time: number;
+  late_tons: number;
+  breaks: string[];
+  /** the best for the orders first, the fewest changes last; none: no plan with it keeps the rules */
+  plans: ReadyPlan[];
+}
+
+export interface ChoicesQuestion {
+  /** the plan on screen */
+  draft: Draft;
+  /** the plan to stay close to where a choice has to give way */
+  before: Campaign[];
+  /** the days before it are over */
+  first_day: number;
+  /** plans for each choice */
+  most: number;
+  /** time for each choice to look for a plan that is better for the orders */
+  seconds: number;
+  choices: PlanChoice[];
+}
+
+/** What edits would do before they are made, and the plans closest to them that keep the plant rules. */
+export const judgeChoices = (request: PlanRequest, { draft, ...question }: ChoicesQuestion) =>
+  postJson<{ choices: ChoiceAnswer[] }>('/api/v1/optimize/choices', { ...request, ...draft, ...question, changes: request.changes ?? null });

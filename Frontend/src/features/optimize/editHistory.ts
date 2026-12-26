@@ -31,6 +31,7 @@ export type EditAction =
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'reset' }
+  | { type: 'go'; step: number }
   /** drop what is on screen for the last checked version */
   | { type: 'restore' };
 
@@ -79,6 +80,8 @@ export function editReducer(state: EditState | null, action: EditAction): EditSt
       return state.at < state.steps.length - 1 ? at(state, state.at + 1) : state;
     case 'reset':
       return at(state, 0);
+    case 'go':
+      return state.steps[action.step] ? at(state, action.step) : state;
     case 'restore':
       return at(state, state.at);
   }

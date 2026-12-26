@@ -6,13 +6,13 @@ import { FIGURES, compareFigure, figuresOf } from '@/features/plans/figures';
 import { todayIso } from '@/lib/dates';
 import { formatRounded, plural } from '@/lib/format';
 
-import { Layer, type Anchor } from '../designs/Layer';
-import { beforeOf } from '../designs/parts';
-import { dispOf, gradeColor } from '../grades';
-import type { PlanSession } from '../PlanSession';
-import { cleaningsOf, dayOfPlan, nextCleaning, nowAndNext, worstProducts, type RunFact } from './facts';
-import type { Pick } from './pick';
-import { changeWords, dates, ruleLines, type ChangeWords, type RuleLine } from './words';
+import { Layer, type Anchor } from '../../designs/Layer';
+import { beforeOf } from '../../designs/parts';
+import { dispOf, gradeColor } from '../../grades';
+import type { PlanSession } from '../../PlanSession';
+import { cleaningsOf, dayOfPlan, nextCleaning, nowAndNext, worstProducts, type RunFact } from '../facts';
+import type { Pick } from '../pick';
+import { changeWords, dates, ruleLines, type ChangeWords, type RuleLine } from '../words';
 
 const anchorOf = (element: Element): Anchor => {
   const { left, right, top, bottom } = element.getBoundingClientRect();

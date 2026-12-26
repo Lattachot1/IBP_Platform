@@ -54,6 +54,13 @@ describe('editing a plan', () => {
     expect(state.draft.campaigns[0].days).toBe(5);
   });
 
+  it('goes to a version that is still there, for the way back after everything was dropped', () => {
+    let state = editReducer(checked(checked(begin(step(4)), 5), 6), { type: 'reset' })!;
+    state = editReducer(state, { type: 'go', step: 2 })!;
+    expect([state.draft.campaigns[0].days, isEdited(state)]).toEqual([6, true]);
+    expect(editReducer(state, { type: 'go', step: 7 })).toBe(state);
+  });
+
   it('makes no step of an edit that the plant rules turned back', () => {
     let state = checked(begin(step(4)), 5);
     state = editReducer(state, { type: 'show', draft: draft(9) })!;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import { AXIS, GRID } from '@/components/charts/theme';
 import { formatRounded, formatShortDay, plural } from '@/lib/format';
@@ -21,6 +21,8 @@ export interface Axis {
   /** px left of the first day */
   gutter: number;
   dayW: number;
+  /** the first day on show; the ones before it are left out */
+  from?: number;
 }
 
 export type ShowHover = (event: { clientX: number; clientY: number }, content: ReactNode) => void;
@@ -48,17 +50,18 @@ interface ChartProps {
   onLeave: () => void;
 }
 
-/** The width an element has, for charts that fill it. */
+/** The width an element has, for charts that fill it: a ref for the element, its width, and the element once it is there. */
 export function useWidth<T extends HTMLElement>(first = 900) {
-  const ref = useRef<T>(null);
+  // the element itself, not a ref object: it may go and come back
+  const [element, ref] = useState<T | null>(null);
   const [width, setWidth] = useState(first);
   useEffect(() => {
-    if (!ref.current || typeof ResizeObserver === 'undefined') return;
+    if (!element || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(ref.current);
+    observer.observe(element);
     return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
+  }, [element]);
+  return [ref, width, element] as const;
 }
 
 export function Key({ color, dashed, line, children }: { color: string; dashed?: boolean; line?: boolean; children: ReactNode }) {
@@ -90,35 +93,36 @@ function DayFrame({ result, axis, height, dates, mark, bare, today, ticks, y, da
   tip: (day: number) => ReactNode;
   children: ReactNode;
 }) {
-  const { gutter, dayW } = axis;
+  const { gutter, dayW, from = 0 } = axis;
   const width = result.days.length * dayW;
+  const left = from * dayW;
+  const clip = useId().replace(/:/g, '');
   return (
     <svg
-      width={gutter + width}
+      width={gutter + width - left}
       height={height + (dates ? 16 : 0)}
       role="img"
       aria-label={label}
       className="block"
       onPointerMove={(event) => {
-        const at = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left - gutter) / dayW);
-        if (at < 0 || at >= result.days.length) { onDay(null); onLeave(); return; }
+        const at = from + Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left - gutter) / dayW);
+        if (at < from || at >= result.days.length) { onDay(null); onLeave(); return; }
         onDay(at);
         onHover(event, tip(at));
       }}
       onPointerLeave={() => { onDay(null); onLeave(); }}
     >
-      <g transform={`translate(${gutter} 0)`}>
-        {!bare && result.days.map((d, i) => (d.wknd ? <rect key={d.iso} x={i * dayW} width={dayW} y={HEAD} height={height - HEAD} fill="#f8fafc" /> : null))}
-        {mark && <rect x={mark.from * dayW} width={mark.days * dayW} y={HEAD} height={height - HEAD} fill="#bae0fd" opacity={0.45} />}
-        {dates && result.days.map((d, i) => (isMonday(d.iso) || (i === 0 && !isMonday(result.days[1]?.iso ?? d.iso)) ? (
+      {left > 0 && <clipPath id={clip}><rect x={left} width={width - left} y={0} height={height} /></clipPath>}
+      <g transform={`translate(${gutter - left} 0)`}>
+        {dates && result.days.map((d, i) => (i >= from && (isMonday(d.iso) || (i === 0 && !isMonday(result.days[1]?.iso ?? d.iso))) ? (
           <text key={d.iso} x={(i + 0.5) * dayW} y={height + 11} textAnchor="middle" fontSize={11} fill="#475569">{Number(d.iso.slice(8)) < 8 || i === 0 ? formatShortDay(d.iso) : Number(d.iso.slice(8))}</text>
         ) : null))}
-        {ticks.map((tick) => (
-          <g key={tick}>
-            <line x1={0} x2={width} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? AXIS : GRID} />
-            <text x={-8} y={y(tick)} dy="0.32em" textAnchor="end" fontSize={11} fill="#475569" className="tabular-nums">{formatRounded(Math.abs(tick))}</text>
-          </g>
-        ))}
+        {ticks.map((tick) => <text key={tick} x={left - 8} y={y(tick)} dy="0.32em" textAnchor="end" fontSize={11} fill="#475569" className="tabular-nums">{formatRounded(Math.abs(tick))}</text>)}
+      </g>
+      <g transform={`translate(${gutter - left} 0)`} clipPath={left > 0 ? `url(#${clip})` : undefined}>
+        {!bare && result.days.map((d, i) => (d.wknd ? <rect key={d.iso} x={i * dayW} width={dayW} y={HEAD} height={height - HEAD} fill="#f8fafc" /> : null))}
+        {mark && <rect x={mark.from * dayW} width={mark.days * dayW} y={HEAD} height={height - HEAD} fill="#bae0fd" opacity={0.45} />}
+        {ticks.map((tick) => <line key={tick} x1={0} x2={width} y1={y(tick)} y2={y(tick)} stroke={tick === 0 ? AXIS : GRID} />)}
         {today != null && <line x1={today * dayW} x2={today * dayW} y1={HEAD - 4} y2={height} stroke="#0052a3" strokeWidth={1.5} />}
         {day !== null && <rect x={day * dayW} width={dayW} y={HEAD} height={height - HEAD} fill="#0f172a" opacity={0.06} />}
         {children}
@@ -144,7 +148,7 @@ const columnWidth = (dayW: number) => Math.min(20, Math.max(3, dayW - 3));
 
 /** Stock above the line, orders that wait for it below: one scale in tons. */
 export function StockChart(props: ChartProps) {
-  const { result, view, before, lowest, axis: { dayW }, height } = props;
+  const { result, view, before, lowest, axis: { dayW, from = 0 }, height } = props;
   const top = niceTop(Math.max(view.minStock, ...view.stock, ...(before?.stock ?? [])));
   const most = Math.max(0, ...view.waiting, ...(before?.waiting ?? []));
   const bottom = most > 0 ? niceTop(most) : 0;
@@ -182,18 +186,18 @@ export function StockChart(props: ChartProps) {
       {before && <path d={line(before.stock)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7} />}
       <path d={line(view.stock)} fill="none" stroke={gradeColor(view.group)} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
       {before && most > 0 && <path d={steps(before.waiting)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" />}
-      {lowest && <LowestMark x={mid(lowest.day)} y={y(lowest.tons)} width={result.days.length * dayW} text={`Lowest ${formatRounded(lowest.tons)} t, ${formatShortDay(result.days[lowest.day].iso)}`} />}
+      {lowest && <LowestMark x={mid(lowest.day)} y={y(lowest.tons)} left={from * dayW} width={result.days.length * dayW} text={`Lowest ${formatRounded(lowest.tons)} t, ${formatShortDay(result.days[lowest.day].iso)}`} />}
     </DayFrame>
   );
 }
 
 /** A ring on the lowest point, and its tons and date over it. */
-function LowestMark({ x, y, width, text }: { x: number; y: number; width: number; text: string }) {
+function LowestMark({ x, y, left, width, text }: { x: number; y: number; left: number; width: number; text: string }) {
   const half = text.length * 3.2;
   return (
     <g>
       <circle cx={x} cy={y} r={4} fill="#ffffff" stroke="#0f172a" strokeWidth={2} />
-      <text x={Math.max(half, Math.min(width - half, x))} y={y - 10} textAnchor="middle" fontSize={12} fontWeight={600} fill="#0f172a" stroke="#ffffff" strokeWidth={4} strokeLinejoin="round" paintOrder="stroke">{text}</text>
+      <text x={Math.max(left + half, Math.min(width - half, x))} y={y - 10} textAnchor="middle" fontSize={12} fontWeight={600} fill="#0f172a" stroke="#ffffff" strokeWidth={4} strokeLinejoin="round" paintOrder="stroke">{text}</text>
     </g>
   );
 }

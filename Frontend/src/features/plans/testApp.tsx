@@ -8,6 +8,7 @@ import type { Campaign } from '@/features/optimize/manualPlan';
 import { PlanSessionProvider } from '@/features/optimize/PlanSession';
 import { ScenarioProvider } from '@/features/scenarios/ScenarioSession';
 
+import type { PlanChoice } from './api';
 import { CurrentPlanProvider } from './CurrentPlan';
 import { economics, order, planResult } from './testPlans';
 
@@ -27,6 +28,14 @@ export const savedPlan = {
   },
 };
 
+/** Every edit that names its schedule is possible and costs one order; a wish without a schedule is not possible. */
+const judged = (body: unknown) => ({
+  choices: (body as { choices: PlanChoice[] }).choices.map(({ campaigns }) => ({
+    orders_on_time: 2, late_tons: 100, breaks: [],
+    plans: campaigns ? [{ draft: { campaigns, cleanings: [], pair_plan: [] }, exact: true, days_changed: 1, orders_on_time: 2, late_tons: 100, total_tons: 0 }] : [],
+  })),
+});
+
 type Answer = (body: unknown) => unknown;
 const ANSWERS: Record<string, Answer> = {
   '/api/v1/plans/current': () => ({ plan: savedPlan, result: base, problem: null }),
@@ -43,6 +52,7 @@ const ANSWERS: Record<string, Answer> = {
   '/api/v1/economics': () => economics(),
   '/api/v1/shipping/lanes': () => ({ home: 'TH', lanes: [{ ship_to: '7001', country: 'DE', place: 'HAMBURG' }] }),
   '/api/v1/optimize/evaluate': (body) => planResult(twoLate, {}, (body as { campaigns?: Campaign[] }).campaigns),
+  '/api/v1/optimize/choices': judged,
   '/api/v1/optimize': () => fresh,
   '/api/v1/plans': () => ({ ...savedPlan, plan_id: 8 }),
 };

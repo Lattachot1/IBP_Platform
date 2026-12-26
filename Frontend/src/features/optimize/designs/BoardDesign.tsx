@@ -98,7 +98,7 @@ function WaitingSpark({ view, before }: { view: ProductView; before: ProductView
 export function BoardDesign({ session, focus }: { session: PlanSession; focus: Focus }) {
   const { plan, grades, rules, origin, editor } = session;
   const { result } = plan!;
-  const [scroller, room] = useWidth<HTMLDivElement>(1100);
+  const [scroller, room, frame] = useWidth<HTMLDivElement>(1100);
   const board = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState<Zoom>('plan');
   const [day, setDay] = useState<number | null>(null);
@@ -192,7 +192,7 @@ export function BoardDesign({ session, focus }: { session: PlanSession; focus: F
             style={{ width: gutter + width }}
             onPointerMove={(event) => {
               const at = Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left - gutter) / dayW);
-              const within = event.clientX - scroller.current!.getBoundingClientRect().left >= gutter;
+              const within = event.clientX - frame!.getBoundingClientRect().left >= gutter;
               setDay(within && at >= 0 && at < count ? at : null);
             }}
             onPointerLeave={() => setDay(null)}

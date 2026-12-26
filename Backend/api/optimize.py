@@ -8,10 +8,11 @@ from fastapi import APIRouter, HTTPException
 
 from optimization import engine as optimization_engine
 from optimization import manual as optimization_manual
+from optimization import repair as optimization_repair
 from optimization.changes import ChangeError
 from optimization.planning import MonthlyDemandError
 from optimization.product_split import ProductDemandError
-from optimization.schemas import EvaluateRequest, OptimizeRequest
+from optimization.schemas import ChoicesRequest, EvaluateRequest, OptimizeRequest
 from planning_data import products
 
 log = logging.getLogger("ibp.api.optimize")
@@ -113,9 +114,24 @@ def handle_optimize_evaluate(req: EvaluateRequest) -> dict:
     the edited plan with the same Gantt and highlights the offending days.
     With `changes` it shows what they do to the plan when it is kept.
     """
+    return _judged(optimization_manual.evaluate, req)
+
+
+@router.post("/api/v1/optimize/choices")
+def handle_optimize_choices(req: ChoicesRequest) -> dict:
+    """What each of these edits would do, without making it.
+
+    For every schedule in `choices`: orders on time, late tons and the rules it
+    breaks, and up to `most` plans close to it that keep every rule (the
+    schedule itself when it breaks none). See optimization/repair.py.
+    """
+    return _judged(optimization_repair.judge_choices, req)
+
+
+def _judged(judge, req: EvaluateRequest) -> dict:
     _validate_request(req)
     try:
-        return optimization_manual.evaluate(req.model_dump())
+        return judge(req.model_dump())
     except (ProductDemandError, MonthlyDemandError, ChangeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except products.StoreUnavailable:

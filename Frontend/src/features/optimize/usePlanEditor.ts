@@ -11,6 +11,8 @@ interface Job {
   draft: Draft;
   /** a finished edit: it becomes a step to undo */
   keep: boolean;
+  /** its cleanings and reactors are worked out already */
+  asIs?: boolean;
 }
 
 /**
@@ -50,10 +52,10 @@ export function usePlanEditor() {
     const mine = run.current;
     dispatch({ type: 'check' });
     while (waiting.current) {
-      const { draft, keep }: Job = waiting.current;
+      const { draft, keep, asIs }: Job = waiting.current;
       waiting.current = null;
       try {
-        const withCleanings = arranged.current;
+        const withCleanings = arranged.current && !asIs;
         const result = await evaluatePlan(request.current, draft, { arrange: withCleanings });
         if (mine !== run.current) return;
         const step = { draft: keep && withCleanings ? draftFromResult(result) : draft, result };
@@ -73,9 +75,9 @@ export function usePlanEditor() {
     void check({ draft, keep: false });
   }, [check]);
 
-  const commit = useCallback((draft: Draft) => {
+  const commit = useCallback((draft: Draft, asIs = false) => {
     dispatch({ type: 'show', draft });
-    void check({ draft, keep: true });
+    void check({ draft, keep: true, asIs });
   }, [check]);
 
   const jump = useCallback((type: 'undo' | 'redo' | 'reset' | 'restore') => {
@@ -83,7 +85,13 @@ export function usePlanEditor() {
     dispatch({ type });
   }, [drop]);
 
-  return { state, edited: isEdited(state), arrange, setArrange, open, preview, commit, jump };
+  /** To any of the versions, for instance the one that was on screen before the changes were discarded. */
+  const goTo = useCallback((step: number) => {
+    drop();
+    dispatch({ type: 'go', step });
+  }, [drop]);
+
+  return { state, edited: isEdited(state), arrange, setArrange, open, preview, commit, jump, goTo };
 }
 
 export type PlanEditor = ReturnType<typeof usePlanEditor>;

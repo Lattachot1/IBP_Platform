@@ -29,6 +29,7 @@ campaigns, so a planner only has to move those.
 """
 
 from datetime import date, datetime, timedelta
+from typing import Optional
 
 from optimization import changes
 from optimization.changes import PAIRS
@@ -161,18 +162,22 @@ def evaluate(req: dict) -> dict:
 ARRANGE_LIMIT_S = 1.0       # two months take under 0.1 s; a longer plan gets the best one found
 
 
-def _arranged_reactors(cfg: dict, campaigns: list, vcr: list, first_ages: tuple, stopped: dict, cleanings: list):
+def _arranged_reactors(cfg: dict, campaigns: list, vcr: list, first_ages: tuple, stopped: dict, cleanings: list, seen: dict):
     """Cleanings and running pairs that keep every reactor rule for these
     campaigns, moving the given cleanings only where they have to; None when
     the campaigns leave no such plan."""
     H = len(vcr)
-    starts = [on and (d == 0 or not vcr[d - 1]) for d, on in enumerate(vcr)]
-    ends = [on and (d == H - 1 or not vcr[d + 1]) for d, on in enumerate(vcr)]
-    keep = tuple({int(c["start"]) for c in cleanings if c["pair"] == pair} for pair in PAIRS)
-    try:
-        rx = _calmest_reactors(cfg, vcr, starts, ends, first_ages, stopped, keep, ARRANGE_LIMIT_S)
-    except ImportError:                 # no solver on this machine
-        return None
+    # they only depend on the VCR days: schedules that share those share the reactors
+    if tuple(vcr) not in seen:
+        starts = [on and (d == 0 or not vcr[d - 1]) for d, on in enumerate(vcr)]
+        ends = [on and (d == H - 1 or not vcr[d + 1]) for d, on in enumerate(vcr)]
+        keep = tuple({int(c["start"]) for c in cleanings if c["pair"] == pair} for pair in PAIRS)
+        must = [(PAIRS.index(c["pair"]), int(c["start"])) for c in cleanings if c.get("must")]
+        try:
+            seen[tuple(vcr)] = _calmest_reactors(cfg, vcr, starts, ends, first_ages, stopped, keep, ARRANGE_LIMIT_S, must)
+        except ImportError:             # no solver on this machine
+            return None
+    rx = seen[tuple(vcr)]
     if rx is None:
         return None
     pair_plan, running, day = [], None, 0
@@ -206,7 +211,22 @@ def _attach_planning(result: dict, inputs, product_tons: dict) -> None:
             days[d]["products"] = [{"material_no": m, "tons": t} for m, t in sorted(alloc.items())]
 
 
-def _evaluate(cfg: dict, req: dict) -> dict:
+def plan_days(cfg: dict, req: dict) -> tuple:
+    """The dates of the plan, and for each whether it is a weekend or a holiday."""
+    holidays = {*(cfg["calendar"].get("company_holidays") or []), *(req.get("holidays") or [])}
+    try:
+        start = datetime.strptime(req.get("start_date") or "", "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        start = _next_monday(date.today())
+    horizon = max(7, min(MAX_HORIZON_DAYS, int(req.get("horizon_days") or 28)))
+    dates = [start + timedelta(days=i) for i in range(horizon)]
+    return dates, [d.weekday() >= 5 or d.isoformat() in holidays for d in dates]
+
+
+def _evaluate(cfg: dict, req: dict, seen: Optional[dict] = None) -> dict:
+    """The plan of a request, judged. A caller that judges many schedules of the
+    same request passes one `seen`: it keeps what they have in common."""
+    seen = {} if seen is None else seen
     grades = list(cfg["grades"].keys())
     caps = {g: int(cfg["grades"][g]["daily_capacity_tons"]) for g in grades}
     min_runs = {g: int(cfg["grades"][g]["min_run_days"]) for g in grades}
@@ -219,10 +239,8 @@ def _evaluate(cfg: dict, req: dict) -> dict:
     rx34_vcr_max = int(cfg["reactor"]["rx34_max_age_before_vcr"])
     clean_days = int(cfg["reactor"]["cleaning_days"])
     weekdays_only = bool(cfg["calendar"].get("changeover_weekdays_only", True))
-    holidays = set(cfg["calendar"].get("company_holidays") or [])
-    holidays.update(h for h in (req.get("holidays") or []) if h)
-
-    H = max(7, min(MAX_HORIZON_DAYS, int(req.get("horizon_days") or 28)))
+    dates, blocked = plan_days(cfg, req)
+    start, H = dates[0], len(dates)
 
     requested = req.get("demand") or {}
     demand = {}
@@ -230,13 +248,6 @@ def _evaluate(cfg: dict, req: dict) -> dict:
         value = requested.get(g)
         demand[g] = int(round(float(value))) if value is not None else int(DEMAND_DEFAULT.get(g, 0))
 
-    start_iso = req.get("start_date") or ""
-    try:
-        start = datetime.strptime(start_iso, "%Y-%m-%d").date()
-    except (ValueError, TypeError):
-        start = _next_monday(date.today())
-    dates = [start + timedelta(days=i) for i in range(H)]
-    blocked = [d.weekday() >= 5 or d.isoformat() in holidays for d in dates]
     plan_inputs = None
     what_if = changes.changes_of(req)
     stopped = changes.stopped_days(what_if, dates)
@@ -244,7 +255,9 @@ def _evaluate(cfg: dict, req: dict) -> dict:
     if req.get("use_planning_data"):
         from optimization import planning
         qc_days = int(cfg.get("planning", {}).get("qc_days", 5))
-        plan_inputs = planning.load_inputs(grades, start, H, qc_days, req)
+        if "inputs" not in seen:
+            seen["inputs"] = planning.load_inputs(grades, start, H, qc_days, req)
+        plan_inputs = seen["inputs"]
         demand = planning.group_requirements(plan_inputs, grades)
 
     initial = req.get("initial") or {}
@@ -270,7 +283,7 @@ def _evaluate(cfg: dict, req: dict) -> dict:
 
     if req.get("arrange_reactors"):
         req = {**req, **(_arranged_reactors(
-            cfg, campaigns, vcr, tuple(min(age0[p], rx_max_age) for p in PAIRS), stopped, req.get("cleanings") or []) or {})}
+            cfg, campaigns, vcr, tuple(min(age0[p], rx_max_age) for p in PAIRS), stopped, req.get("cleanings") or [], seen) or {})}
 
     # ---- cleaning windows ---------------------------------------------------
     cl = {p: [False] * H for p in PAIRS}

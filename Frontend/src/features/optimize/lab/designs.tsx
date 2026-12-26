@@ -8,17 +8,23 @@ import { FocusDesign } from '../designs/FocusDesign';
 import { PlantDesign } from '../designs/PlantDesign';
 import { QueueDesign } from '../designs/QueueDesign';
 import type { PlanSession } from '../PlanSession';
-import { CalendarTwo } from './CalendarTwo';
 import type { Pick } from './pick';
-import { RowsTimeline, TimelineDesign } from './TimelineDesign';
+import { CalendarTwo } from './round2/CalendarTwo';
+import { PlanTop as PlanTopTwo } from './round2/PlanTop';
+import { RowsTimeline, TimelineDesign } from './round2/TimelineDesign';
+import { Calendar } from './round3/Calendar';
+import { PlanTop } from './round3/PlanTop';
+import { Timeline } from './round3/Timeline';
 
 export interface LabDesign {
   /** what the design draws; without a frame of its own it gets the common one */
   Design: ComponentType<{ session: PlanSession; focus: Pick; back: React.ReactNode }>;
   ownRules?: boolean;
-  /** the figures with today's facts and the receipt of the changes; saving a trial leaves the current plan alone */
-  top?: boolean;
+  /** the figures with today's facts and the receipt of the changes; with it, saving a trial leaves the current plan alone */
+  Top?: ComponentType<{ session: PlanSession; pick: Pick; children?: React.ReactNode }>;
   ownFrame?: boolean;
+  /** it says what just happened in a bar at the lower edge, with a way back after "Discard changes" */
+  tells?: boolean;
 }
 
 export const DESIGNS: Record<string, LabDesign> = {
@@ -27,7 +33,9 @@ export const DESIGNS: Record<string, LabDesign> = {
   T1: { Design: BoardDesign, ownRules: true },
   P1: { Design: PlantDesign },
   Q1: { Design: QueueDesign },
-  F2: { Design: TimelineDesign, top: true },
-  C2: { Design: CalendarTwo, top: true },
-  T2: { Design: RowsTimeline, top: true },
+  F2: { Design: TimelineDesign, Top: PlanTopTwo },
+  C2: { Design: CalendarTwo, Top: PlanTopTwo },
+  T2: { Design: RowsTimeline, Top: PlanTopTwo },
+  F3: { Design: Timeline, Top: PlanTop, tells: true },
+  C3: { Design: Calendar, Top: PlanTop, tells: true },
 };

@@ -49,11 +49,11 @@ export function useFocus(session: PlanSession) {
     setCampaign(at < 0 ? null : at);
   }
 
-  /** Make a change and stay on the run that covers `day`. */
-  function change(next: Draft, day: number) {
+  /** Make a change and stay on the run that covers `day`. `asIs`: its cleanings and reactors are worked out already. */
+  function change(next: Draft, day: number, asIs = false) {
     const done = normalize(next);
     selectRun(campaignAt(done, day), done);
-    editor.commit(done);
+    editor.commit(done, asIs);
   }
 
   function onKey(event: KeyboardEvent<HTMLElement>, index: number) {

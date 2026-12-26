@@ -162,3 +162,47 @@ class EvaluateRequest(OptimizeRequest):
     # (`cleanings` then only says where they are now). When no reactor plan
     # fits, the given one stays and the checks say what is wrong.
     arrange_reactors: bool = False
+
+
+# ---- what an edit would do, and plans that keep the rules → POST /api/v1/optimize/choices ----
+
+class WishedRun(BaseModel):
+    """A run the planner wants: a grade on these days (day indexes, both included)."""
+
+    grade: str
+    first: int = Field(ge=0, le=MAX_HORIZON_DAYS - 1)
+    last: int = Field(ge=0, le=MAX_HORIZON_DAYS - 1)
+    slide: int = Field(default=0, ge=0, le=31)      # it may lie this many days earlier or later
+    earlier: bool = False                           # it may have started before `first`
+    later: bool = False                             # it may go on after `last`
+    then: Optional[List[str]] = None                # what may follow it; None = anything the rules allow
+
+    @model_validator(mode="after")
+    def _in_order(self):
+        if self.last < self.first:
+            raise ValueError("keep.last is before keep.first")
+        return self
+
+
+class WishedCleaning(BaseModel):
+    """The cleaning of a pair that starts on day `was` starts on day `start` instead; the runs stay as they are."""
+
+    pair: Literal["RX1-2", "RX3-4"]
+    was: int = Field(ge=0, le=MAX_HORIZON_DAYS - 1)
+    start: int = Field(ge=0, le=MAX_HORIZON_DAYS - 1)
+
+
+class Choice(BaseModel):
+    campaigns: Optional[List[ManualCampaign]] = None    # None = the plan on screen, with the run in `keep`
+    keep: Optional[WishedRun] = None
+    cleaning: Optional[WishedCleaning] = None           # by itself: the plan on screen with that cleaning moved
+
+
+class ChoicesRequest(EvaluateRequest):
+    """The plan on screen, and edits of it to judge before they are made. See optimization/repair.py."""
+
+    choices: List[Choice] = Field(min_length=1, max_length=MAX_HORIZON_DAYS)
+    before: Optional[List[ManualCampaign]] = None       # the plan before the edits
+    first_day: int = Field(default=0, ge=0, le=MAX_HORIZON_DAYS - 1)    # the days before it are over
+    most: int = Field(default=1, ge=1, le=5)            # plans for each choice
+    seconds: float = Field(default=0, ge=0, le=5, allow_inf_nan=False)  # for each choice, to look for a better one

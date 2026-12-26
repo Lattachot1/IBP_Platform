@@ -7,8 +7,7 @@ import { PageShell } from '@/components/PageShell';
 import { useFocus } from '@/features/optimize/designs/useFocus';
 import { DESIGNS } from '@/features/optimize/lab/designs';
 import { BackToTree, LabFrame } from '@/features/optimize/lab/LabFrame';
-import { usePick } from '@/features/optimize/lab/pick';
-import { useToday } from '@/features/optimize/lab/SidePanel';
+import { usePick, useToday } from '@/features/optimize/lab/pick';
 import { usePlanSession } from '@/features/optimize/PlanSession';
 
 import '@/features/optimize/designs/designs.css';
@@ -25,7 +24,7 @@ export default function LabVersionPage({ params }: { params: { version: string }
   const { Design } = design;
   if (design.ownFrame) return <Design session={session} focus={pick} back={back} />;
   return (
-    <LabFrame session={session} pick={pick} back={back} ownRules={!!design.ownRules} top={!!design.top}>
+    <LabFrame session={session} pick={pick} back={back} ownRules={!!design.ownRules} Top={design.Top} tells={design.tells}>
       {session.plan && <Design session={session} focus={pick} back={back} />}
     </LabFrame>
   );

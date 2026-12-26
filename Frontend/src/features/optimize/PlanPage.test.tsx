@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import PlanPage from '@/app/optimize/page';
@@ -46,6 +46,8 @@ const lastSent = (path: string) => sent[path].at(-1)!;
 const open = async () => {
   openPage(<PlanPage />);
   await waitFor(() => expect(bars()).toEqual(PLAN));
+  // a plan that was just opened has no run selected: let the page say so before a test selects one
+  await act(async () => {});
 };
 const DAY = 101.2;                                                  // px: ten days in the width the Gantt starts with
 /** Take a part of the schedule and pull it by some days; the pointer stays down. */

@@ -359,14 +359,15 @@ def _add_reactor_rules(m, cfg: dict, vcr_main, vcr_start, vcr_end, first_ages, s
 MOST_MOVED = 60             # days; further away counts the same
 
 
-def _calmest_reactors(cfg: dict, vcr, vcr_start, vcr_end, first_ages, stopped, keep=None, limit_s: float = 5.0):
+def _calmest_reactors(cfg: dict, vcr, vcr_start, vcr_end, first_ages, stopped, keep=None, limit_s: float = 5.0, must=()):
     """The reactor plan of a finished schedule with the fewest cleanings, then
     the fewest changes of the running pair; None when none is found in time.
 
     The main model only needs a reactor plan that is allowed, so it returns
     one with needless cleanings and pairs that take turns every day.
     `keep` (per pair, the first days of the cleanings planned so far) keeps
-    them there, or as near as the rules allow.
+    them there, or as near as the rules allow. `must` are cleanings that start
+    on their day whatever it takes: (index of the pair, first day).
     """
     from ortools.sat.python import cp_model
 
@@ -380,6 +381,8 @@ def _calmest_reactors(cfg: dict, vcr, vcr_start, vcr_end, first_ages, stopped, k
         return out
 
     rx = _add_reactor_rules(m, cfg, fixed(vcr), fixed(vcr_start), fixed(vcr_end), first_ages, stopped)
+    for pair, day in must:
+        m.Add(rx.clean_start[pair][day] == 1)
     switches = []
     for d in range(1, H):
         if not vcr[d] and not vcr[d - 1]:
