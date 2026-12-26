@@ -268,6 +268,13 @@ export function dropPosition(draft: Draft, index: number, days: number): number 
 /** Do two plans run the same grades on the same days? */
 export const sameCampaigns = (a: Draft, b: Draft) => JSON.stringify(a.campaigns) === JSON.stringify(b.campaigns);
 
+/** Do two results make the same products, and clean the same reactors, on the same days? */
+export function samePlan(a: OptimizeResult, b: OptimizeResult): boolean {
+  if (a === b) return true;
+  const key = (res: OptimizeResult) => `${mainsFromResult(res).join()}|${res.days.map((d) => `${d.p1}/${d.p2}`).join()}`;
+  return key(a) === key(b);
+}
+
 /** Index of the campaign that day `day` belongs to. */
 export function campaignAt(draft: Draft, day: number): number {
   return locate(campaignStarts(draft), draft.campaigns, day).campaign;

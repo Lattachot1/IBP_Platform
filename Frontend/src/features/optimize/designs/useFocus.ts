@@ -25,6 +25,14 @@ export function useFocus(session: PlanSession) {
   const draft = plan?.draft;
   const run = campaign === null ? undefined : draft?.campaigns[campaign];
 
+  /** after an undo the run on show may be another product's: take the nearest one of the product */
+  function runOnShow(): number | null {
+    if (campaign === null || !draft) return null;
+    if (run && run.grade === group) return campaign;
+    const mine = draft.campaigns.flatMap((c, i) => (c.grade === group ? [i] : []));
+    return mine.sort((a, b) => Math.abs(a - campaign) - Math.abs(b - campaign))[0] ?? null;
+  }
+
   function selectRun(index: number | null, of: Draft | undefined = draft) {
     setCampaign(index);
     if (index !== null && of?.campaigns[index]) setGroup(of.campaigns[index].grade);
@@ -67,8 +75,8 @@ export function useFocus(session: PlanSession) {
   }
 
   return {
-    /** index of the run, when it is still a run of the product on show */
-    campaign: run && run.grade === group ? campaign : null,
+    /** index of the run on show; null when the plan makes none of the product, or a product as a whole is on show */
+    campaign: runOnShow(),
     group: group ?? grades[0]?.id ?? '',
     show,
     selectRun,

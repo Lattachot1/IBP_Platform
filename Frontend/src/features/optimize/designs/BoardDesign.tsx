@@ -185,7 +185,7 @@ export function BoardDesign({ session, focus }: { session: PlanSession; focus: F
       </div>
 
       <div className="px-4 pb-3">
-        <div ref={scroller} className="overflow-x-auto">
+        <div ref={scroller} className="overflow-x-auto overflow-y-hidden">
           <div
             ref={board}
             className="relative select-none"

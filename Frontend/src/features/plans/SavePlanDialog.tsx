@@ -4,16 +4,18 @@ import { Modal } from '@/components/ui/Modal';
 import { describeFailure } from '@/lib/apiClient';
 
 /** Name a plan and decide whether every page works from it. */
-export function SavePlanDialog({ suggestedName, suggestedNote = '', conflicts = 0, onSave, onClose }: {
+export function SavePlanDialog({ suggestedName, suggestedNote = '', conflicts = 0, makeCurrent = conflicts === 0, onSave, onClose }: {
   suggestedName: string;
   suggestedNote?: string;
   conflicts?: number;
+  /** is "make it the current plan" ticked at first? */
+  makeCurrent?: boolean;
   onSave: (name: string, note: string, current: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(suggestedName);
   const [note, setNote] = useState(suggestedNote);
-  const [current, setCurrent] = useState(conflicts === 0);
+  const [current, setCurrent] = useState(makeCurrent);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

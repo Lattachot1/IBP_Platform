@@ -25,7 +25,8 @@ export function usePreviewDrag<T>({ draft, editor, onDrop }: {
     event.preventDefault();
     event.stopPropagation();
     const [x0, y0] = [event.clientX, event.clientY];
-    const same = JSON.stringify(draft.campaigns);
+    const keyOf = (d: Draft) => JSON.stringify([d.campaigns, d.cleanings]);
+    const same = keyOf(draft);
     let [moved, place] = [false, same];
     let now: PreviewStep = { draft, index };
 
@@ -35,7 +36,7 @@ export function usePreviewDrag<T>({ draft, editor, onDrop }: {
       moved = true;
       const next = step(e, dx, dy);
       setHeld({ what, draft: next.draft, index: next.index, x: e.clientX, y: e.clientY, dx, dy });
-      const key = JSON.stringify(next.draft.campaigns);
+      const key = keyOf(next.draft);
       if (key === place) return;
       place = key;
       now = next;

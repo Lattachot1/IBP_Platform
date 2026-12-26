@@ -1,6 +1,6 @@
 /** Undo and redo for a plan edited by hand, and what is on screen in between. Pure functions. */
 
-import { normalize, type Draft } from './manualPlan';
+import { normalize, samePlan, type Draft } from './manualPlan';
 import type { OptimizeResult } from './types';
 
 export interface Step {
@@ -54,6 +54,10 @@ export function editReducer(state: EditState | null, action: EditAction): EditSt
       return { ...state, checking: true };
     case 'checked': {
       const step = { draft: normalize(action.step.draft), result: action.step.result };
+      // the plant rules put everything back where it was: there is nothing to undo or to save
+      if (action.keep && samePlan(step.result, state.steps[state.at].result)) {
+        return action.latest ? at(state, state.at) : { ...state, result: state.steps[state.at].result, error: null };
+      }
       // the first step always stays: it is what the edits are compared with
       const [first, ...later] = state.steps.slice(0, state.at + 1);
       const steps = action.keep ? [first, ...later.slice(-(MOST_STEPS - 2)), step] : state.steps;

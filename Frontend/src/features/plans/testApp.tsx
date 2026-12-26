@@ -4,6 +4,7 @@ import { cleanup, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, vi } from 'vitest';
 
+import type { Campaign } from '@/features/optimize/manualPlan';
 import { PlanSessionProvider } from '@/features/optimize/PlanSession';
 import { ScenarioProvider } from '@/features/scenarios/ScenarioSession';
 
@@ -15,7 +16,8 @@ const orders = [order(), order({ order_no: 'SO-2', open_tons: 60 }), order({ ord
 
 /** The saved plan, the same schedule with two orders late, and a new plan with one of them saved. */
 export const base = planResult(orders);
-export const kept = planResult([{ ...orders[0], ...late }, { ...orders[1], ...late }, orders[2]]);
+const twoLate = [{ ...orders[0], ...late }, { ...orders[1], ...late }, orders[2]];
+export const kept = planResult(twoLate);
 export const fresh = { ...planResult([{ ...orders[0], ...late }, orders[1], orders[2]]), mode: 'cspat' };
 export const savedPlan = {
   plan_id: 7, name: 'December', note: null, draft: { campaigns: [{ grade: 'BR150', days: 4 }, { grade: 'VCR412', days: 6 }], cleanings: [], pair_plan: [] }, kpis: {}, current: true, saved_by: 'x', saved_at: '',
@@ -40,7 +42,7 @@ const ANSWERS: Record<string, Answer> = {
   }),
   '/api/v1/economics': () => economics(),
   '/api/v1/shipping/lanes': () => ({ home: 'TH', lanes: [{ ship_to: '7001', country: 'DE', place: 'HAMBURG' }] }),
-  '/api/v1/optimize/evaluate': () => kept,
+  '/api/v1/optimize/evaluate': (body) => planResult(twoLate, {}, (body as { campaigns?: Campaign[] }).campaigns),
   '/api/v1/optimize': () => fresh,
   '/api/v1/plans': () => ({ ...savedPlan, plan_id: 8 }),
 };

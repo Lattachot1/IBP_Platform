@@ -36,6 +36,11 @@ interface ChartProps {
   dates?: boolean;
   /** days to point out: a run of the product */
   mark?: { from: number; days: number } | null;
+  /** weekends and today are drawn behind the chart by the page it stands on */
+  bare?: boolean;
+  today?: number | null;
+  /** the day with the least stock, to be named in the chart */
+  lowest?: { day: number; tons: number } | null;
   /** the day under the pointer, shared by the charts on one axis */
   day: number | null;
   onDay: (day: number | null) => void;
@@ -78,7 +83,7 @@ export function ChartHead({ title, children }: { title: string; children?: React
 }
 
 /** Grid, axis numbers, weekends, crosshair and the pointer: the frame of every chart along the days. */
-function DayFrame({ result, axis, height, dates, mark, ticks, y, day, onDay, onHover, onLeave, label, tip, children }: Omit<ChartProps, 'view' | 'before'> & {
+function DayFrame({ result, axis, height, dates, mark, bare, today, ticks, y, day, onDay, onHover, onLeave, label, tip, children }: Omit<ChartProps, 'view' | 'before' | 'lowest'> & {
   ticks: number[];
   y: (tons: number) => number;
   label: string;
@@ -103,7 +108,7 @@ function DayFrame({ result, axis, height, dates, mark, ticks, y, day, onDay, onH
       onPointerLeave={() => { onDay(null); onLeave(); }}
     >
       <g transform={`translate(${gutter} 0)`}>
-        {result.days.map((d, i) => (d.wknd ? <rect key={d.iso} x={i * dayW} width={dayW} y={HEAD} height={height - HEAD} fill="#f8fafc" /> : null))}
+        {!bare && result.days.map((d, i) => (d.wknd ? <rect key={d.iso} x={i * dayW} width={dayW} y={HEAD} height={height - HEAD} fill="#f8fafc" /> : null))}
         {mark && <rect x={mark.from * dayW} width={mark.days * dayW} y={HEAD} height={height - HEAD} fill="#bae0fd" opacity={0.45} />}
         {dates && result.days.map((d, i) => (isMonday(d.iso) || (i === 0 && !isMonday(result.days[1]?.iso ?? d.iso)) ? (
           <text key={d.iso} x={(i + 0.5) * dayW} y={height + 11} textAnchor="middle" fontSize={11} fill="#475569">{Number(d.iso.slice(8)) < 8 || i === 0 ? formatShortDay(d.iso) : Number(d.iso.slice(8))}</text>
@@ -114,6 +119,7 @@ function DayFrame({ result, axis, height, dates, mark, ticks, y, day, onDay, onH
             <text x={-8} y={y(tick)} dy="0.32em" textAnchor="end" fontSize={11} fill="#475569" className="tabular-nums">{formatRounded(Math.abs(tick))}</text>
           </g>
         ))}
+        {today != null && <line x1={today * dayW} x2={today * dayW} y1={HEAD - 4} y2={height} stroke="#0052a3" strokeWidth={1.5} />}
         {day !== null && <rect x={day * dayW} width={dayW} y={HEAD} height={height - HEAD} fill="#0f172a" opacity={0.06} />}
         {children}
       </g>
@@ -138,7 +144,7 @@ const columnWidth = (dayW: number) => Math.min(20, Math.max(3, dayW - 3));
 
 /** Stock above the line, orders that wait for it below: one scale in tons. */
 export function StockChart(props: ChartProps) {
-  const { result, view, before, axis: { dayW }, height } = props;
+  const { result, view, before, lowest, axis: { dayW }, height } = props;
   const top = niceTop(Math.max(view.minStock, ...view.stock, ...(before?.stock ?? [])));
   const most = Math.max(0, ...view.waiting, ...(before?.waiting ?? []));
   const bottom = most > 0 ? niceTop(most) : 0;
@@ -166,6 +172,7 @@ export function StockChart(props: ChartProps) {
           {before && <TipRow name="Waiting before" value={`${formatRounded(before.waiting[d])} t`} />}
           <TipRow name="Made this day" value={`${formatRounded(view.made[d])} t`} />
           <TipRow name="Minimum stock" value={`${formatRounded(view.minStock)} t`} />
+          {lowest !== undefined && view.stock[d] > 0.5 && view.waiting[d] > 0.5 && <div className="max-w-56 text-slate-500">The stock is other types of {view.group} than the orders wait for</div>}
         </>
       )}
     >
@@ -175,7 +182,19 @@ export function StockChart(props: ChartProps) {
       {before && <path d={line(before.stock)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7} />}
       <path d={line(view.stock)} fill="none" stroke={gradeColor(view.group)} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
       {before && most > 0 && <path d={steps(before.waiting)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" />}
+      {lowest && <LowestMark x={mid(lowest.day)} y={y(lowest.tons)} width={result.days.length * dayW} text={`Lowest ${formatRounded(lowest.tons)} t, ${formatShortDay(result.days[lowest.day].iso)}`} />}
     </DayFrame>
+  );
+}
+
+/** A ring on the lowest point, and its tons and date over it. */
+function LowestMark({ x, y, width, text }: { x: number; y: number; width: number; text: string }) {
+  const half = text.length * 3.2;
+  return (
+    <g>
+      <circle cx={x} cy={y} r={4} fill="#ffffff" stroke="#0f172a" strokeWidth={2} />
+      <text x={Math.max(half, Math.min(width - half, x))} y={y - 10} textAnchor="middle" fontSize={12} fontWeight={600} fill="#0f172a" stroke="#ffffff" strokeWidth={4} strokeLinejoin="round" paintOrder="stroke">{text}</text>
+    </g>
   );
 }
 

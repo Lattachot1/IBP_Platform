@@ -8,7 +8,7 @@ import type { Draft } from './manualPlan';
 const draft = (first: number): Draft => ({
   campaigns: [{ grade: 'BR150', days: first }, { grade: 'VCR412', days: 10 - first }], cleanings: [], pair_plan: [],
 });
-const step = (first: number): Step => ({ draft: draft(first), result: planResult([], { solve_s: first }) });
+const step = (first: number): Step => ({ draft: draft(first), result: planResult([], { solve_s: first }, draft(first).campaigns) });
 const checked = (state: EditState, first: number, more: { keep?: boolean; latest?: boolean } = {}) =>
   editReducer(state, { type: 'checked', step: step(first), keep: more.keep ?? true, latest: more.latest ?? true })!;
 
@@ -54,6 +54,16 @@ describe('editing a plan', () => {
     expect(state.draft.campaigns[0].days).toBe(5);
   });
 
+  it('makes no step of an edit that the plant rules turned back', () => {
+    let state = checked(begin(step(4)), 5);
+    state = editReducer(state, { type: 'show', draft: draft(9) })!;
+    const back = checked(state, 5);                         // asked for 9, got 5 again
+    expect(back.steps).toHaveLength(2);
+    expect([back.draft.campaigns[0].days, back.checking]).toEqual([5, false]);
+    expect(checked(state, 5, { latest: false }).draft.campaigns[0].days).toBe(9);
+    expect(isEdited(checked(begin(step(4)), 4))).toBe(false);
+  });
+
   it('puts the last checked version back when a drag is cancelled', () => {
     let state = checked(begin(step(4)), 5);
     state = editReducer(state, { type: 'show', draft: draft(9) })!;
@@ -63,7 +73,7 @@ describe('editing a plan', () => {
 
   it('never forgets the plan before the edits', () => {
     let state = begin(step(4));
-    for (let i = 0; i < 100; i += 1) state = checked(state, 5);
+    for (let i = 0; i < 100; i += 1) state = checked(state, 5 + (i % 2));
     expect(state.steps).toHaveLength(60);
     expect(state.steps[0].result.solve_s).toBe(4);
   });

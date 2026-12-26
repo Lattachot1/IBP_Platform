@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 import type { Drag } from '../gantt/useGanttDrag';
-import { campaignAt, campaignStarts, horizonOf, moveCleaning, normalize, resizeCampaign, type Draft } from '../manualPlan';
+import { campaignAt, campaignStarts, horizonOf, moveCleaning, normalize, resizeAndShift, resizeCampaign, type Draft } from '../manualPlan';
 import type { PlanEditor } from '../usePlanEditor';
 import { dragRun } from './board';
 
@@ -21,10 +21,12 @@ export type Grip =
 const THRESHOLD = 4;
 
 /** Drag a run sideways to other days, up or down to another product, its edges to another length; and drag cleanings. */
-export function useBoardDrag({ draft, dayW, editor, rowAt, onClick, onStart, onDrop }: {
+export function useBoardDrag({ draft, dayW, editor, shift = false, rowAt, onClick, onStart, onDrop }: {
   draft: Draft;
   dayW: number;
   editor: Pick<PlanEditor, 'preview' | 'commit' | 'jump'>;
+  /** a run that changes length moves the later ones, instead of taking days from the next */
+  shift?: boolean;
   /** the product a run comes to when it is moved up or down by so many px */
   rowAt: (grade: string, dy: number) => string;
   onClick: (grip: Grip) => void;
@@ -52,7 +54,7 @@ export function useBoardDrag({ draft, dayW, editor, rowAt, onClick, onStart, onD
       const dx = e.clientX - startX;
       const days = Math.round(dx / dayW);
       if (grip.kind === 'resize') {
-        const next = resizeCampaign(draft, grip.edge, draft.campaigns[grip.edge].days + days);
+        const next = (shift ? resizeAndShift : resizeCampaign)(draft, grip.edge, draft.campaigns[grip.edge].days + days);
         return { next, index: grip.index, offset: 0, grade: own };
       }
       if (grip.kind === 'clean') {

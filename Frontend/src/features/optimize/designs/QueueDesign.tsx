@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { AlertTriangle, GripVertical, Minus, Plus, Sparkles, Trash2, X } from 'lucide-react';
 
 import { formatRounded, formatShortDay, plural } from '@/lib/format';
@@ -50,10 +50,23 @@ export function QueueDesign({ session, focus }: { session: PlanSession; focus: F
             const resize = (days: number) => focus.change(setLength(draft, i, days), i === draft.campaigns.length - 1 ? to : from);
             const breaks = Array.from({ length: run.days }, (_, d) => from + d).some((d) => broken.has(d));
             const change = changes[i];
+            /** anywhere on the card but its buttons, the grip too */
+            const grab = (event: ReactPointerEvent<HTMLLIElement>) => {
+              if ((event.target as Element).closest('button')) return;
+              focus.show(i, run.grade);
+              setAdding(null);
+              if (event.pointerType === 'touch') return;
+              home.current = i;
+              begin(event, 'card', i, (_, __, dy) => {
+                const index = Math.max(0, Math.min(draft.campaigns.length - 1, i + Math.round(dy / PITCH)));
+                return { draft: moveCampaign(draft, i, index), index };
+              });
+            };
             return (
               <Fragment key={i}>
                 <li
-                  className={`relative flex items-stretch overflow-hidden rounded-2xl border bg-white transition-shadow ${on ? 'border-slate-900 shadow-[0_0_0_1px_#0f172a]' : 'border-slate-200 hover:border-slate-400'} ${mine ? 'z-20 shadow-[0_18px_40px_rgba(15,23,42,0.28)]' : ''}`}
+                  onPointerDown={grab}
+                  className={`relative flex cursor-grab select-none items-stretch active:cursor-grabbing overflow-hidden rounded-2xl border bg-white transition-shadow ${on ? 'border-slate-900 shadow-[0_0_0_1px_#0f172a]' : 'border-slate-200 hover:border-slate-400'} ${mine ? 'z-20 shadow-[0_18px_40px_rgba(15,23,42,0.28)]' : ''}`}
                   style={{ height: CARD_H, transform: mine && held ? `translateY(${held.dy - (held.index - home.current) * PITCH}px)` : undefined }}
                 >
                   <div
@@ -61,19 +74,8 @@ export function QueueDesign({ session, focus }: { session: PlanSession; focus: F
                     tabIndex={0}
                     aria-pressed={on}
                     aria-label={`${dispOf(run.grade, grades)}, ${runDates(plan!, draft, i)}, ${plural(run.days, 'day')}${breaks ? ', breaks a plant rule' : ''}`}
-                    className="flex min-w-0 flex-1 cursor-grab touch-pan-y select-none items-stretch text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ube-600 active:cursor-grabbing"
+                    className="flex min-w-0 flex-1 touch-pan-y items-stretch text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ube-600"
                     onKeyDown={(event) => focus.onKey(event, i)}
-                    onPointerDown={(event) => {
-                      focus.show(i, run.grade);
-                      setAdding(null);
-                      if (event.pointerType !== 'touch') {
-                        home.current = i;
-                        begin(event, 'card', i, (_, __, dy) => {
-                          const index = Math.max(0, Math.min(draft.campaigns.length - 1, i + Math.round(dy / PITCH)));
-                          return { draft: moveCampaign(draft, i, index), index };
-                        });
-                      }
-                    }}
                   >
                     <span className="flex w-14 shrink-0 flex-col sm:w-20 items-center justify-center" style={{ background: gradeColor(run.grade), color: gradeInk(run.grade) }}>
                       <span className="text-2xl font-semibold leading-7 tabular-nums">{run.days}</span>
