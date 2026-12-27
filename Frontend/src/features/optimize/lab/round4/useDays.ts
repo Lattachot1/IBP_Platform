@@ -93,14 +93,16 @@ export function useDays(session: PlanSession, pick: Pick, planner: Planner) {
   const complete = asked.every((d) => outcome(d));
   const best = bestOf(asked.map((d) => [d, outcome(d)]));
 
-  function choose(day: number) {
+  /** Is it done? Some days ask a question first. */
+  function choose(day: number): boolean {
     const plan = outcome(day)?.plan;
-    if (!plan) return;
+    if (!plan) return false;
     const { cleaning } = pick;
-    setChoosing(null);
     setCarried(null);
-    planner.take(editOf(day), plan);
-    if (what === 'clean') pick.selectCleaning(cleaning!.pair, cleaning!.nth);
+    const done = planner.take(editOf(day), plan);
+    if (done) setChoosing(null);
+    if (done && what === 'clean') pick.selectCleaning(cleaning!.pair, cleaning!.nth);
+    return done;
   }
 
   /** why a day is not possible */
@@ -125,10 +127,10 @@ export function useDays(session: PlanSession, pick: Pick, planner: Planner) {
     onLand(day, wanted) {
       const [tried, edit] = [outcome(wanted), editOf(wanted)];
       setCarried(null);
-      if (day !== now) choose(day);
+      const done = day !== now && choose(day);
       if (day === wanted) return;
       const direct = what === 'move' && edit.direct ? { label: `Use ${date(wanted)} anyway`, run: () => planner.force(edit) } : undefined;
-      pick.say({ text: `${thing}${date(wanted)} is not possible. ${tried ? `${reason(wanted)} ` : ''}${day === now ? 'It stays where it was.' : `It starts on ${date(day)}, the nearest day that is possible.`}`, action: direct });
+      pick.say({ text: `${thing}${date(wanted)} is not possible. ${tried ? `${reason(wanted)} ` : ''}${day === now ? 'It stays where it was.' : done ? `It starts on ${date(day)}, the nearest day that is possible.` : `${date(day)} is the nearest day that is possible.`}`, action: direct });
     },
     onLost: () => pick.say({ text: `The new day of ${what === 'clean' ? 'the cleaning' : name} could not be worked out. It stays where it was.` }),
   });

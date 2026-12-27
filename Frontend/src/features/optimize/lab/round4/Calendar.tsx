@@ -18,7 +18,7 @@ import { useToday } from '../pick';
 import { useFirstDay } from '../useChoices';
 import { dates } from '../words';
 import { Aside } from './Aside';
-import { DearMark, ProductChoices, Waiting, choiceLabel, isDear, mostOf, tintOf, useAsk, useCoarse, usePanelTip } from './choices';
+import { DearMark, ProductChoices, Waiting, choiceLabel, isDear, mostOf, tintOf, useCoarse, usePanelTip, usePressDay } from './choices';
 import { CarryTip, carried, useCarry, useRunKeys, type Tools } from './drags';
 import { daysEdit, ownOf } from './edits';
 import { ReactorRows } from './ReactorRows';
@@ -71,7 +71,7 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
   const today = useToday(session);
   const firstDay = useFirstDay(session);
   const coarse = useCoarse();
-  const ask = useAsk(session, pick);
+  const { waiting, press } = usePressDay(session, pick, choice);
   const { hover, show, hide } = useHover();
   const tip = usePanelTip();
   const [charts, room] = useWidth<HTMLDivElement>(400);
@@ -167,12 +167,13 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
       <button
         key={key} type="button" data-day={d} aria-disabled={still || impossible} aria-current={now ? 'date' : undefined}
         aria-label={now ? `${formatShortDay(iso)}, as it is now` : already ? `${formatShortDay(iso)}, already made` : offered ? choiceLabel(formatShortDay(iso), outcome, dear) : formatShortDay(iso)}
-        onClick={() => ask(formatShortDay(iso), choice.editOf(d), outcome, () => choice.choose(d))}
+        aria-busy={waiting === d}
+        onClick={() => { if (!still) press(d); }}
         onPointerMove={() => setAim(offered ? d : null)}
         onPointerLeave={() => setAim(null)}
         onFocus={() => setAim(offered ? d : null)}
         className={`relative border-b border-r border-slate-200/70 text-left last:border-r-0 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ube-600 ${still || impossible ? 'cursor-not-allowed' : 'hover:shadow-[inset_0_0_0_2px_#0f172a]'} ${now ? 'shadow-[inset_0_0_0_2px_#0f172a]' : ''}`}
-        style={{ background: !offered ? '#f8fafc' : outcome?.plan && !still ? tintOf(outcome.onTime, most) : impossible || already ? '#f1f5f9' : '#ffffff' }}
+        style={{ background: !offered ? '#f8fafc' : outcome?.plan && !still ? tintOf(outcome.onTime, most) : impossible || already ? '#f1f5f9' : waiting === d ? '#e0effe' : '#ffffff' }}
       >
         <span className={`absolute left-1.5 top-1 rounded-full px-1.5 text-xs tabular-nums leading-[18px] ${d === today ? 'bg-ube-600 font-semibold text-white' : offered ? 'text-slate-700' : 'text-slate-500'}`}>{iso.endsWith('-01') || d === 0 ? formatShortDay(iso) : Number(iso.slice(8))}</span>
         {offered && (

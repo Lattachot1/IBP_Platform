@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { CalendarDays, Lock, Minus, Pin, Plus, Trash2, X } from 'lucide-react';
 
 import { HoverCard } from '@/components/ui/HoverCard';
@@ -22,6 +22,7 @@ import { lengthEdit, ownOf, productEdit, removeEdit } from './edits';
 import { setWords } from './held';
 import type { Days } from './useDays';
 import { whyNot } from './useDays';
+import { usePress } from './usePress';
 
 /** Name of the product with what its orders do, on a tint of its own color. */
 function ProductHead({ session, view, before }: { session: PlanSession; view: ProductView; before: ProductView | null }) {
@@ -72,8 +73,10 @@ function ChooseDay({ session, pick, choice, grid, day, onDay }: {
   day: number | null;
   onDay: (day: number | null) => void;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (grid) box.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }); }, [grid]);
   return (
-    <div className="rounded-lg border border-ube-600 p-3">
+    <div ref={box} className="scroll-m-4 rounded-lg border border-ube-600 p-3">
       <div className="mb-2 flex items-start justify-between gap-2">
         <H3 note="Pick its first day. The numbers are orders on time, more or fewer than now.">{choice.title}</H3>
         <button type="button" className="icon-btn -mr-1 -mt-1 h-7 w-7 border-transparent" aria-label="Cancel" title="Cancel" onClick={choice.cancel}><X className="h-4 w-4" /></button>
@@ -118,8 +121,9 @@ function RunControls({ session, tools: { pick, planner, days: choice, lengths } 
     hide();
     const outcome = lengths.outcome(days);
     if (toward || outcome?.plan) ask(plural(days, 'day'), lengths.editOf(days), outcome, () => lengths.hand.drop(days, { toward }));
-    else if (outcome) pick.say({ text: `${name} cannot run ${plural(days, 'day')} here. ${whyNot(session, outcome)}`, action: { label: `Use ${plural(days, 'day')} anyway`, run: () => planner.force(lengthEdit(planner.ground, index, days)) } });
+    else pick.say({ text: `${name} cannot run ${plural(days, 'day')} here. ${whyNot(session, outcome!)}`, action: { label: `Use ${plural(days, 'day')} anyway`, run: () => planner.force(lengthEdit(planner.ground, index, days)) } });
   }
+  const { waiting: pressed, press } = usePress<number>(session, `length ${index}`, lengths.outcome, (days) => resize(days));
   const step = (by: 1 | -1, label: string, icon: ReactNode) => {
     const days = run.days + by;
     const possible = !over && days >= least && days <= most;
@@ -129,7 +133,7 @@ function RunControls({ session, tools: { pick, planner, days: choice, lengths } 
     );
   };
   const waiting = lengths.hand.dropped || (choice.what === 'move' && choice.hand.dropped);
-  const items = shown.map((d) => ({ key: String(d), label: `${d} d`, name: plural(d, 'day'), edit: lengths.editOf(d), outcome: lengths.outcome(d), now: d === run.days, onPick: () => resize(d) }));
+  const items = shown.map((d) => ({ key: String(d), label: `${d} d`, name: plural(d, 'day'), edit: lengths.editOf(d), outcome: lengths.outcome(d), now: d === run.days, waiting: d === pressed, onPick: () => press(d) }));
   return (
     <>
       <div>
@@ -153,7 +157,7 @@ function RunControls({ session, tools: { pick, planner, days: choice, lengths } 
       {!over && (
         <>
           <div>
-            <H3 note="Orders on time, more or fewer than now">Another length</H3>
+            <H3 note={items.some((item) => !item.now && !item.outcome) ? 'Working out the orders on time' : 'Orders on time, more or fewer than now'}>Another length</H3>
             <ChoiceColumns session={session} onHover={show} onLeave={hide} items={items} />
             {items.some((item) => !item.now && isDear(session, item.edit, item.outcome)) && <DearNote />}
           </div>

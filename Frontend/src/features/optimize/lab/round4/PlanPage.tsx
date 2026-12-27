@@ -5,12 +5,12 @@ import { PageShell } from '@/components/PageShell';
 import { Tabs } from '@/components/ui/Tabs';
 import { useLanes } from '@/features/logistics/useLanes';
 import { useCurrentPlan } from '@/features/plans/CurrentPlan';
-import { figuresOf } from '@/features/plans/figures';
+import { figureInfo, figuresOf } from '@/features/plans/figures';
 import { SavePlanDialog } from '@/features/plans/SavePlanDialog';
 import { SavedPlansMenu } from '@/features/plans/SavedPlansMenu';
 import type { Economics } from '@/features/prices/api';
 import { useEconomics } from '@/features/prices/useEconomics';
-import { plural, signed } from '@/lib/format';
+import { plural, signed, signedUsd } from '@/lib/format';
 
 import { DemandTab } from '../../details/DemandTab';
 import { OrdersTab } from '../../details/OrdersTab';
@@ -33,6 +33,7 @@ import { Toolbar, type View } from './Toolbar';
 import { useDays } from './useDays';
 import { useLengths } from './useLengths';
 import { usePlanner } from './usePlanner';
+import { Ways } from './Ways';
 
 const VIEW_KEY = 'plan-view';
 /** below this the calendar is the better start */
@@ -86,13 +87,13 @@ function Details({ session }: { session: PlanSession }) {
 }
 
 /** What the last of several changes did; the figures beside it show all of them together. */
-function LastChange({ session }: { session: PlanSession }) {
+function LastChange({ session, economics }: { session: PlanSession; economics: Economics | null }) {
   const { at, steps } = session.plan!;
   if (at < 2) return null;
-  const [was, now] = [steps[at - 1], steps[at]].map((step) => figuresOf(step.result, null));
+  const [was, now] = [steps[at - 1], steps[at]].map((step) => figuresOf(step.result, economics));
   const orders = now.onTime - was.onTime;
   const late = Math.round(now.lateTons - was.lateTons);
-  return <>Last change: {onTimeWords(orders)}{late !== 0 && `, late ${signed(late)} t`}</>;
+  return <>Last change: {onTimeWords(orders)}{late !== 0 && `, late ${signed(late)} t`}{was.margin !== null && now.margin !== null && Math.abs(now.margin - was.margin) >= figureInfo('margin').smallest && `, margin ${signedUsd(now.margin - was.margin)}`}</>;
 }
 
 /** The plan on screen, and everything that changes it. */
@@ -127,12 +128,13 @@ function Board({ session, pick, economics }: { session: PlanSession; pick: Pick;
               ? <button type="button" className="btn" onClick={() => { say(null); editor.goTo(plan.steps.length - 1); }} title="All your changes again">Redo all</button>
               : <button type="button" className="btn" disabled={!edited} onClick={undoAll} title="Back to the plan as it was opened">Undo all</button>}
           </div>
-          <p className="mt-1 h-4 text-xs leading-4 text-slate-700" role="status"><LastChange session={session} /></p>
+          <p className="mt-1 h-4 text-xs leading-4 text-slate-700" role="status"><LastChange session={session} economics={economics} /></p>
         </div>
       </PlanTop>
       <Toolbar session={session} pick={pick} view={view} onView={setView} />
       {view === 'timeline' ? <Timeline session={session} tools={tools} /> : view === 'calendar' ? <Calendar session={session} tools={tools} /> : <List session={session} tools={tools} />}
       <Details session={session} />
+      {planner.asked && <Ways session={session} planner={planner} asked={planner.asked} />}
       <NoticeBar pick={pick} />
     </>
   );

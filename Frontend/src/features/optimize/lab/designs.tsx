@@ -42,4 +42,6 @@ export const DESIGNS: Record<string, LabDesign> = {
   FC4: { Design: PlanPage, ownFrame: true },
   // FC4 with the pains of its test persons solved
   FC5: { Design: PlanPage, ownFrame: true },
+  // asks before a change takes another run away
+  FC6: { Design: PlanPage, ownFrame: true },
 };

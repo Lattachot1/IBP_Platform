@@ -24,6 +24,10 @@ export function OutputTable({ result, before, economics, grades }: { result: Opt
   );
   return (
     <>
+      <p className="mb-3 text-[13px] leading-[18px] text-slate-700">
+        {economics && 'The margin is the output at its forecast selling price, minus the butadiene in it. Other costs are not in the client files. '}
+        Every ton that is made counts, also one that comes too late for its order: {economics ? 'the margin' : 'the output'} can go up while fewer orders are on time.
+      </p>
       <div className="table-scroll">
         <table className="data-table text-[13px]">
           <thead><tr>
@@ -41,10 +45,6 @@ export function OutputTable({ result, before, economics, grades }: { result: Opt
           <tfoot><tr className="border-t border-slate-300 font-semibold"><td className="text-slate-900">All products</td>{cells(all, allThen)}</tr></tfoot>
         </table>
       </div>
-      <p className="mt-2 text-[13px] leading-[18px] text-slate-700">
-        {economics && 'The margin is the output at its forecast selling price, minus the butadiene in it. Other costs are not in the client files. '}
-        Every ton that is made counts, also one that comes too late for its order: {economics ? 'the margin' : 'the output'} can go up while fewer orders are on time.
-      </p>
     </>
   );
 }

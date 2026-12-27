@@ -9,14 +9,14 @@ import { beforeOf } from '../../designs/parts';
 import type { PlanSession } from '../../PlanSession';
 import type { Pick } from '../pick';
 import { useChoices, useFirstDay } from '../useChoices';
-import { differences, type RuleLine } from '../words';
-import { MiniPlan, Waiting } from './choices';
+import type { RuleLine } from '../words';
+import { Waiting } from './choices';
 import { undoneWords } from './held';
+import { PlanOption } from './PlanOption';
 import type { Planner } from './usePlanner';
 
 const SEARCH = { most: 3, seconds: 3 };
 const MOST_PLANS = 3;
-const MOST_LINES = 5;
 const MOST_BROKEN = 3;
 
 /** The best plan for the orders, then the ones with fewer changes that are the best among those. The plan before the changes is no repair. */
@@ -44,8 +44,8 @@ export function useFixes(session: PlanSession, planner: Planner, broken: boolean
 export function FixIt({ session, pick, planner, broken, fixes, anchor, onClose }: {
   session: PlanSession; pick: Pick; planner: Planner; broken: RuleLine[]; fixes: ReadyPlan[] | undefined; anchor: Anchor; onClose: () => void;
 }) {
-  const { grades, rules, editor } = session;
-  const { draft, result } = session.plan!;
+  const { grades, editor } = session;
+  const { result } = session.plan!;
   const firstDay = useFirstDay(session);
   const base = beforeOf(session);
   const then = figuresOf(base ?? result, null).onTime;
@@ -66,27 +66,14 @@ export function FixIt({ session, pick, planner, broken, fixes, anchor, onClose }
         </div>
       ) : (
         <ul className="divide-y divide-slate-200">
-          {fixes.map((fix, i) => {
-            const { plan: lines } = differences(result, draft, fix.draft, grades, rules?.cleaning_days);
-            const undone = (fix.undoes ?? []).filter((n) => planner.held[n]).map((n) => undoneWords(result, fix.draft.campaigns, planner.held[n], grades));
-            return (
-              <li key={i} className="py-3 first:pt-0 last:pb-0">
-                <div className="mb-2 flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    {fixes.length > 1 && <p className="text-xs text-slate-700">{i === 0 ? 'Best for the orders' : i === fixes.length - 1 ? 'Fewest changes' : 'In between'}</p>}
-                    <p className="text-[13px] text-slate-700"><strong className="text-[15px] font-semibold text-slate-900">{plural(fix.orders_on_time, 'order')} on time</strong>, {compared(fix.orders_on_time)}</p>
-                  </div>
-                  <button type="button" className={`btn ${i === 0 ? 'btn-primary' : ''}`} onClick={() => { const { grade, first } = pick.wish ?? { grade: pick.group, first: firstDay }; planner.repair(fix, grade, first); onClose(); }}>Use this plan</button>
-                </div>
-                <MiniPlan draft={fix.draft} against={draft} from={firstDay} label="The runs of this plan; the days that differ from the plan on screen are strong" />
-                {undone.map((line) => <p key={line} className="mt-2 text-[13px] font-medium leading-5 text-amber-900">{line}</p>)}
-                <ul className="mt-2 list-disc pl-5 text-[13px] leading-5 text-slate-700">
-                  {lines.slice(0, MOST_LINES).map((line) => <li key={line}>{line}</li>)}
-                  {lines.length > MOST_LINES && <li>and {lines.length - MOST_LINES} more</li>}
-                </ul>
-              </li>
-            );
-          })}
+          {fixes.map((fix, i) => (
+            <PlanOption
+              key={i} session={session} plan={fix} primary={i === 0} compared={compared(fix.orders_on_time)}
+              title={fixes.length === 1 ? undefined : i === 0 ? 'Best for the orders' : i === fixes.length - 1 ? 'Fewest changes' : 'In between'}
+              undone={(fix.undoes ?? []).filter((n) => planner.held[n]).map((n) => undoneWords(result, fix.draft.campaigns, planner.held[n], grades))}
+              onUse={() => { const { grade, first } = pick.wish ?? { grade: pick.group, first: firstDay }; planner.repair(fix, grade, first); onClose(); }}
+            />
+          ))}
         </ul>
       )}
     </Layer>

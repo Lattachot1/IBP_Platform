@@ -42,9 +42,10 @@ export function useLengths(session: PlanSession, pick: Pick, planner: Planner) {
   const editOf = (days: number): Edit => lengthEdit(planner.ground, index!, days);
   const answers = useOutcomes(session, Object.fromEntries(asked.map((d) => [`d${d}`, editOf(d)])), { first: at !== null });
   function outcome(days: number): Outcome | undefined { return answers[`d${days}`]; }
-  function choose(days: number) {
+  /** Is it done? Some lengths ask a question first. */
+  function choose(days: number): boolean {
     const plan = outcome(days)?.plan;
-    if (plan) planner.take(editOf(days), plan);
+    return !!plan && planner.take(editOf(days), plan);
   }
 
   const nearest = useLanding(hand, {
@@ -52,11 +53,11 @@ export function useLengths(session: PlanSession, pick: Pick, planner: Planner) {
     possible: (days) => { const o = outcome(days); return o && !!o.plan; },
     onLand(days, wanted) {
       const [tried, edit] = [outcome(wanted), lengthEdit(planner.ground, index!, wanted)];
-      if (days !== now) choose(days);
+      const done = days !== now && choose(days);
       if (days === wanted) return;
       const name = dispOf(run!.grade, grades);
       pick.say({
-        text: `${name} cannot run ${plural(wanted, 'day')} here.${tried ? ` ${whyNot(session, tried)}` : ''} ${days === now ? `It still runs ${plural(now, 'day')}.` : `It runs ${plural(days, 'day')}, the nearest length that is possible.`}`,
+        text: `${name} cannot run ${plural(wanted, 'day')} here.${tried ? ` ${whyNot(session, tried)}` : ''} ${days === now ? `It still runs ${plural(now, 'day')}.` : done ? `It runs ${plural(days, 'day')}, the nearest length that is possible.` : `${plural(days, 'day')} is the nearest length that is possible.`}`,
         action: { label: `Use ${plural(wanted, 'day')} anyway`, run: () => planner.force(edit) },
       });
     },

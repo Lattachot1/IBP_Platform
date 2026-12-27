@@ -39,11 +39,14 @@ function Fact({ label, mark, title, children, onClick }: { label: string; mark: 
       <span className="min-w-0">
         <span className="block text-xs leading-4 text-slate-700">{label}</span>
         <span className="block truncate text-[15px] font-semibold leading-5 text-slate-900">{title}</span>
-        <span className="block text-[13px] leading-[18px] text-slate-700 sm:truncate">{children}</span>
+        <span className="block text-[13px] leading-[18px] text-slate-700 xl:truncate">{children}</span>
       </span>
     </button>
   );
 }
+
+/** The late orders of a product are under the plan. */
+const showOrders = () => window.requestAnimationFrame(() => document.querySelector('[aria-label="Orders of the product"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }));
 
 /** What the plant does now, what comes next, the next cleaning, and the product with the most late tons. */
 function Today({ session, pick }: { session: PlanSession; pick: Pick }) {
@@ -71,8 +74,8 @@ function Today({ session, pick }: { session: PlanSession; pick: Pick }) {
         </Fact>
       ) : <Fact label="Next cleaning" mark="#cbd5e1" title="None">in this plan</Fact>}
       {worst ? (
-        <Fact label="Most late orders" mark={gradeColor(worst.view.group)} title={`${dispOf(worst.view.group, grades)}, ${formatRounded(worst.view.lateTons)} t`} onClick={() => pick.selectGroup(worst.view.group)}>
-          they wait {dates(result, worst.span.from, worst.span.to)}
+        <Fact label="Most late orders" mark={gradeColor(worst.view.group)} title={`${dispOf(worst.view.group, grades)}, ${formatRounded(worst.view.lateTons)} t`} onClick={() => { pick.selectGroup(worst.view.group); showOrders(); }}>
+          {plural(worst.view.orders.length - worst.view.onTime, 'order')} wait {dates(result, worst.span.from, worst.span.to)}
         </Fact>
       ) : <Fact label="Late orders" mark="#cbd5e1" title="None">Every order is ready in time</Fact>}
     </>
@@ -238,7 +241,7 @@ export function PlanTop({ session, pick, planner, economics, children }: { sessi
               </div>
             )}
             {words && <div><h3 className="font-semibold text-slate-900">In the plan</h3><ul className="mt-1 list-disc space-y-1 pl-5">{planLines.map((line, i) => <li key={i}>{line}</li>)}</ul></div>}
-            {words && <div><h3 className="font-semibold text-slate-900">{orderTitle(words)}</h3><ul className="mt-1 list-disc space-y-1 pl-5">{orders.map((o) => <li key={o.key}><span className="font-medium text-slate-900">{o.what}</span>: {o.now}, was {o.was}</li>)}</ul></div>}
+            {words && <div><h3 className="font-semibold text-slate-900">{orderTitle(words)}</h3><ul className="mt-1 list-disc space-y-1 pl-5">{orders.map((o) => <li key={o.key}><span className="font-medium text-slate-900">{o.what}</span>: {o.now}, was {o.was} <span className="whitespace-nowrap text-slate-600">(order {o.key})</span></li>)}</ul></div>}
           </div>
         </Layer>
       )}

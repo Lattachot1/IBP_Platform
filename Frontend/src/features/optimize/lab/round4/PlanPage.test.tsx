@@ -18,7 +18,7 @@ const evaluated = () => (sent['/api/v1/optimize/evaluate'] ?? []).map((b) => (b.
 const asked = () => (sent['/api/v1/optimize/choices'] ?? []).flatMap((b) => b.choices as PlanChoice[]);
 const open = async (view: 'timeline' | 'calendar' | 'list') => {
   window.localStorage.setItem('plan-view', view);
-  openPage(<LabVersionPage params={{ version: 'FC5' }} />);
+  openPage(<LabVersionPage params={{ version: 'FC6' }} />);
   await screen.findByRole('region', { name: view === 'timeline' ? 'Schedule and charts' : view === 'calendar' ? 'Calendar' : 'Runs' });
 };
 const details = () => within(screen.getByRole('complementary', { name: 'Details' }));
@@ -53,6 +53,20 @@ describe.each(['timeline', 'calendar'] as const)('the %s', (view) => {
     expect(screen.queryByRole('button', { name: /set by you$/ })).toBeNull();
   });
 
+  it('remembers a press that comes before the answer', async () => {
+    answer({ '/api/v1/plans/current': threeRuns });
+    await open(view);
+    fireEvent.keyDown(run(/^VCR-412, 15/), { key: 'Enter' });
+    fireEvent.click(details().getByRole('button', { name: '9 days: not worked out yet' }));
+    expect(evaluated()).toEqual([]);
+    await waitFor(() => expect(evaluated()).toEqual(['BR150 5, VCR412 9, BR150 6']));
+    // a day, too
+    fireEvent.click(details().getByRole('button', { name: 'Move to another day' }));
+    fireEvent.click(run(/^17 Dec: not worked out yet$/));
+    await waitFor(() => expect(evaluated()).toHaveLength(2));
+    expect(evaluated()[1]).toMatch(/^BR150 7, VCR412 9/);
+  });
+
   it('says before the click what would be taken back', async () => {
     answer({
       '/api/v1/plans/current': threeRuns,
@@ -66,9 +80,21 @@ describe.each(['timeline', 'calendar'] as const)('the %s', (view) => {
     const choice = await details().findByRole('button', { name: /^4 days: 2 orders on time.*and it changes other runs$/ });
     fireEvent.pointerMove(choice);
     expect(await screen.findByText('VCR-412 runs 8 days, you had set 9')).toBeTruthy();
-    // it is done all the same, and the page says what went back
+    // and it asks first
+    const before = evaluated().length;
     fireEvent.click(choice);
+    const question = () => within(screen.getByRole('dialog', { name: 'Other runs change, too' }));
+    expect(question().getByText(/^Nothing is changed yet\./)).toBeTruthy();
+    fireEvent.click(question().getByRole('button', { name: 'Leave the plan as it is' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(evaluated().length).toBe(before);
+    // there is a way for whoever lets go of the nine days, and one for whoever does not
+    fireEvent.click(choice);
+    expect(await question().findByText('Lets go of what you have set')).toBeTruthy();
+    // it is done all the same when the planner says so, and the page says what went back
+    fireEvent.click(question().getAllByRole('button', { name: 'Use this plan' })[0]);
     expect(await screen.findByText('VCR-412 runs 8 days, you had set 9.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('puts a run that is dropped on an impossible day on the nearest possible one, or where the planner insists', async () => {
@@ -213,4 +239,25 @@ it('does not count the run itself as one that gets shorter', async () => {
   fireEvent.keyDown(run(/^VCR-412, 15/), { key: 'Enter' });
   const shorter = await details().findByRole('button', { name: /^7 days: 2 orders on time/ });
   expect(shorter.getAttribute('aria-label')).not.toContain('changes other runs');
+});
+
+it('asks before a whole run goes away', async () => {
+  const four = () => {
+    const campaigns = [{ grade: 'BR150', days: 5 }, { grade: 'VCR412', days: 8 }, { grade: 'BR150', days: 5 }, { grade: 'VCR412', days: 2 }];
+    return { plan: { ...savedPlan, draft: { campaigns, cleanings: [], pair_plan: [] } }, result: planResult([order()], {}, campaigns), problem: null };
+  };
+  answer({
+    '/api/v1/plans/current': four,
+    '/api/v1/optimize/choices': judging(() => [ready([{ grade: 'BR150', days: 5 }, { grade: 'VCR412', days: 9 }, { grade: 'BR150', days: 6 }])]),
+  });
+  await open('timeline');
+  fireEvent.keyDown(run(/^VCR-412, 15/), { key: 'Enter' });
+  fireEvent.click(await details().findByRole('button', { name: /^9 days: 2 orders/ }));
+  const question = within(await screen.findByRole('dialog', { name: 'Other runs change, too' }));
+  expect(question.getByText('VCR-412 of 28 to 29 Dec is gone')).toBeTruthy();
+  expect(question.getByText(/No plan was found that keeps every run/)).toBeTruthy();
+  expect(evaluated()).toEqual([]);
+  fireEvent.click(question.getByRole('button', { name: 'Use this plan' }));
+  await waitFor(() => expect(evaluated()).toEqual(['BR150 5, VCR412 9, BR150 6']));
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
