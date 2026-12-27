@@ -44,7 +44,12 @@ describe('differences between two plans', () => {
   it('names what is gone first, and says how many lines that are', () => {
     const { plan: lines, gone } = differences(result, plan([['BR150', 4], ['VCR412', 8], ['BR150', 8]]), plan([['BR150', 4], ['BR150L', 6], ['BR150', 10]]), grades);
     expect(gone).toBe(1);
-    expect(lines).toEqual(['VCR-412 of 14 to 21 Dec is gone', 'BR150L added: 14 to 19 Dec, 6 days', 'BR150 runs 10 days instead of 8: 20 to 29 Dec']);
+    expect(lines).toEqual(['VCR-412 of 14 to 21 Dec is gone', 'BR150L added: 14 to 19 Dec, 6 days', 'BR150 runs 10 days, was 8: 20 to 29 Dec']);
+  });
+  it('says that a run went to other days, and from where', () => {
+    const { plan: lines, gone } = differences(result, plan([['BR150', 3], ['VCR412', 8], ['BR150', 3], ['BR150L', 6]]), plan([['BR150', 3], ['BR150L', 6], ['BR150', 3], ['VCR412', 8]]), grades);
+    expect(gone).toBe(0);
+    expect(lines).toContain('VCR-412 moved to 22 to 29 Dec, was 13 to 20 Dec');
   });
   it('tells where a cleaning went', () => {
     const runs: [string, number][] = [['BR150', 20]];

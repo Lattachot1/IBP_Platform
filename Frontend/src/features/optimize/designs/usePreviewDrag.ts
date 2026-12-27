@@ -55,14 +55,15 @@ export function usePreviewDrag<T>({ draft, editor, onDrop }: {
     const onCancel = () => { finish(); if (moved) editor.jump('restore'); };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel(); };
     function finish() {
-      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onKey);
       stop.current = null;
       setHeld(null);
     }
-    window.addEventListener('pointermove', onMove);
+    // before the elements under the pointer: a bar with a tip keeps the event to itself
+    window.addEventListener('pointermove', onMove, true);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('keydown', onKey);

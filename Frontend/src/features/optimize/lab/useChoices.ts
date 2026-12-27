@@ -18,12 +18,14 @@ const AGAIN_MS = 4000;
 
 type Job = () => Promise<void>;
 const line: Job[] = [];
+/** what is in the planner's hand does not wait for a place either */
+const urgent: Job[] = [];
 let asking = 0;
 
 function goOn() {
-  while (asking < AT_ONCE && line.length) {
+  while (asking < AT_ONCE ? urgent.length + line.length : asking < AT_ONCE + 1 && urgent.length) {
     asking += 1;
-    void line.shift()!().finally(() => { asking -= 1; goOn(); });
+    void (urgent.shift() ?? line.shift())!().finally(() => { asking -= 1; goOn(); });
   }
 }
 
@@ -66,8 +68,9 @@ export interface Outcome {
 /**
  * Works out choices on the backend while the planner is still looking at them,
  * the first ones first. A choice without an answer yet is missing.
+ * `first`: before everything else that waits, for what is in the planner's hand.
  */
-export function useChoices<K extends string>(session: PlanSession, choices: Partial<Record<K, PlanChoice>>, { most = 1, seconds = 0 } = {}): Partial<Record<K, Outcome>> {
+export function useChoices<K extends string>(session: PlanSession, choices: Partial<Record<K, PlanChoice>>, { most = 1, seconds = 0, first = false } = {}): Partial<Record<K, Outcome>> {
   const { plan, origin } = session;
   const [, redraw] = useState(0);
   const [tries, setTries] = useState(0);
@@ -91,7 +94,7 @@ export function useChoices<K extends string>(session: PlanSession, choices: Part
     if (!frame || !request || !wanted) return;
     const answers = answersFor(request);
     const open = Array.from(new Set(wanted.split('\n'))).filter((text) => !answers.has(frame + text));
-    const together = seconds ? 1 : TOGETHER;
+    const together = seconds || first ? 1 : TOGETHER;
     const jobs = Array.from({ length: Math.ceil(open.length / together) }, (_, i): Job => {
       const mine = open.slice(i * together, (i + 1) * together);
       return async () => {
@@ -110,12 +113,13 @@ export function useChoices<K extends string>(session: PlanSession, choices: Part
         waiting.forEach((heard) => heard());
       };
     });
-    const timer = window.setTimeout(() => { line.push(...jobs); goOn(); }, PAUSE_MS);
+    const queue = first ? urgent : line;
+    const timer = window.setTimeout(() => { queue.push(...jobs); goOn(); }, PAUSE_MS);
     return () => {
       window.clearTimeout(timer);
-      jobs.forEach((job) => { const at = line.indexOf(job); if (at >= 0) line.splice(at, 1); });
+      jobs.forEach((job) => { const at = queue.indexOf(job); if (at >= 0) queue.splice(at, 1); });
     };
-  }, [frame, wanted, request, seconds, tries]);
+  }, [frame, wanted, request, seconds, first, tries]);
 
   if (!frame || !request) return {};
   const answers = answersFor(request);

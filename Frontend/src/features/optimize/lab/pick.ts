@@ -34,6 +34,8 @@ export function dayNear(draft: Draft, grade: string, day: number): number {
 export interface Notice {
   text: string;
   action?: { label: string; run: () => void };
+  /** it stays until it is closed, or until something else happens */
+  stays?: boolean;
 }
 
 interface Wish {

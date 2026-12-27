@@ -2,6 +2,7 @@
 
 import itertools
 import random
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -86,14 +87,18 @@ def test_the_search_finds_the_cheapest_schedule_that_keeps_the_rules(seed):
 
 # ---- choices of a plan ---------------------------------------------------------
 
-def ask(choices, now, **extra):
+def question(choices, now, **extra):
     """`now` and the campaigns of a choice are written as [("BR150", 7), ...]."""
     runs = lambda plan: [{"grade": grade, "days": days} for grade, days in plan]  # noqa: E731
     body = ChoicesRequest(
         start_date=MONDAY, horizon_days=sum(days for _, days in now), campaigns=runs(now),
         initial={"grade": now[0][0], "remain_days": 0, "rx12_age": 10, "rx34_age": 10},
         choices=[{**choice, "campaigns": runs(choice["campaigns"])} if "campaigns" in choice else choice for choice in choices], **extra)
-    return repair.judge_choices(body.model_dump())["choices"]
+    return body.model_dump()
+
+
+def ask(choices, now, **extra):
+    return repair.judge_choices(question(choices, now, **extra))["choices"]
 
 
 def judged(draft, now, **extra):
@@ -183,6 +188,78 @@ def test_the_search_also_starts_with_the_later_runs_pushed_back():
     assert bench.pushed({"grade": "VCR617", "first": 5, "last": 6}) is None
 
 
+# ---- what the planner has set before -----------------------------------------------
+
+EARLY = [("BR150", 7), ("BR150B", 4), ("BR360B", 5), ("BR150", 12)]        # BR360B from Friday to Tuesday
+
+
+def test_a_run_that_moves_leaves_its_old_days():
+    # BR360B can only follow BR150B: without the move, a second BR150B run would be the smallest change
+    keep = {"grade": "BR150B", "first": 14, "last": 17}
+    taken_out = [("BR150", 7), ("BR360B", 5), ("BR150", 2), ("BR150B", 4), ("BR150", 10)]
+    (moved,) = ask([{"campaigns": taken_out, "keep": {**keep, "was": 7}}], EARLY)
+    (plan,) = moved["plans"]
+    days = [grade for grade, n in runs(plan) for _ in range(n)]
+    assert [day for day, grade in enumerate(days) if grade == "BR150B"] == [14, 15, 16, 17]
+    assert judged(plan["draft"], EARLY) == []
+
+
+def test_a_run_that_moves_a_little_pushes_the_later_ones():
+    campaigns = [{"grade": grade, "days": days} for grade, days in EARLY]
+    bench = repair.Bench(ChoicesRequest(start_date=MONDAY, horizon_days=28, campaigns=campaigns, before=campaigns, choices=[{}]).model_dump())
+    later = runs_of(bench.pushed({"grade": "BR150B", "first": 9, "last": 12, "was": 7}))
+    assert [(run["grade"], run["days"]) for run in later] == [("BR150", 9), ("BR150B", 4), ("BR360B", 5), ("BR150", 10)]
+    earlier = runs_of(bench.pushed({"grade": "BR150B", "first": 4, "last": 7, "was": 7}))
+    assert [run["days"] for run in earlier] == [4, 4, 5, 15]
+
+
+def test_a_choice_leaves_what_was_set_before():
+    held = {"grade": "BR360B", "first": 11, "last": 15, "least": True}
+    keep = {"grade": "BR150B", "first": 10, "last": 13, "was": 7}
+    cut = [("BR150", 10), ("BR150B", 4), ("BR360B", 2), ("BR150", 12)]
+    loose, kept = ask([{"campaigns": cut, "keep": keep}, {"campaigns": cut, "keep": keep, "held": [held]}], EARLY)
+    assert runs(loose["plans"][0])[2] == ("BR360B", 1) or runs(loose["plans"][0])[2][1] < 5
+    (plan,) = kept["plans"]
+    assert plan["undoes"] == [] and judged(plan["draft"], EARLY) == []
+    assert dict(runs(plan)[1:3]) == {"BR150B": 4, "BR360B": runs(plan)[2][1]} and runs(plan)[2][1] >= 5
+
+
+def test_a_product_that_still_fits_does_not_go_away():
+    """BR150B later leaves no room for BR150L where it is. The closest plan has none; there is one that has."""
+    plan = [("BR150", 5), ("BR150B", 7), ("BR150", 7), ("BR150L", 5), ("BR150", 4)]
+    (choice,) = ask([{"campaigns": [("BR150", 12), ("BR150L", 2), ("BR150B", 7), ("BR150L", 3), ("BR150", 4)],
+                      "keep": {"grade": "BR150B", "first": 14, "last": 20, "was": 5}}], plan, before=[{"grade": g, "days": d} for g, d in plan])
+    assert choice["breaks"]
+    assert runs(choice["plans"][0]) == [("BR150", 14), ("BR150B", 7), ("BR150", 2), ("BR150L", 5)]
+
+
+def test_a_choice_says_what_it_undoes():
+    # BR150B stays on its first day, so five days of BR360B after it would end on a Friday: they do not fit
+    held = [{"grade": "BR150", "first": 0, "last": 6, "start": True, "least": True, "most": True},
+            {"grade": "BR150B", "first": 7, "last": 11, "start": True, "least": True, "most": True}]
+    now = [("BR150", 7), ("BR150B", 5), ("BR360B", 2), ("BR150", 14)]
+    choice = {"campaigns": [("BR150", 7), ("BR150B", 5), ("BR360B", 1), ("BR150", 15)], "keep": {"grade": "BR360B", "first": 12, "last": 12, "slide": 5}}
+    (answer,) = ask([{**choice, "held": held}], now)
+    (plan,) = answer["plans"]
+    assert plan["undoes"] and judged(plan["draft"], now) == []
+    days = [grade for grade, n in runs(plan) for _ in range(n)]
+    assert [not repair.is_kept(days, run) for run in held] == [i in plan["undoes"] for i in range(2)]
+
+
+@pytest.mark.parametrize("run, kept", [
+    ({"first": 7, "last": 10, "start": True, "least": True, "most": True}, True),
+    ({"first": 6, "last": 9, "start": True}, False),
+    ({"first": 6, "last": 9, "least": True}, True),
+    ({"first": 7, "last": 12, "least": True}, False),
+    ({"first": 7, "last": 8, "most": True}, False),
+    ({"first": 8, "last": 9, "there": True}, True),
+    ({"first": 9, "last": 11, "there": True}, False),
+])
+def test_what_was_set_is_kept_or_not(run, kept):
+    days = [grade for grade, n in EARLY for _ in range(n)]
+    assert repair.is_kept(days, {"grade": "BR150B", **run}) is kept
+
+
 def test_days_that_are_over_stay_as_they_are():
     keep = {"grade": "BR150L", "first": 11, "last": 15, "slide": 5}
     (answer,) = ask([{"campaigns": [("BR150", 7), ("BR150L", 4), ("BR150", 17)]}, {"keep": keep}][:1], NOW, first_day=9)
@@ -252,4 +329,28 @@ def test_the_endpoint_answers_every_choice():
     assert answer.status_code == 200
     first, second = answer.json()["choices"]
     assert first["plans"][0]["exact"] and not second["plans"][0]["exact"]
-    assert set(first["plans"][0]) == {"draft", "exact", "days_changed", "orders_on_time", "late_tons", "total_tons"}
+    assert set(first["plans"][0]) == {"draft", "exact", "days_changed", "orders_on_time", "late_tons", "total_tons", "undoes"}
+
+
+def test_questions_about_one_plan_share_their_work_until_the_data_change(monkeypatch):
+    """The answers are the same, and no schedule is judged twice; new orders are seen at once."""
+    plan = [("BR150", 14), ("BR150B", 14)]
+    asked = question([{"campaigns": plan}], plan)
+    data = {"stock": 1}
+    monkeypatch.setattr(repair.manual, "planning_inputs", lambda cfg, req: dict(data))
+    first = repair.bench_for(asked)
+    first.judge(first.now)
+    assert repair.bench_for(question([{"campaigns": plan}, {"campaigns": plan}], plan)) is first
+    assert repair.bench_for({**asked, "first_day": 3}) is not first
+    targets = {**asked, "monthly_product_demand": {date(2027, 1, 1): {}}}
+    assert repair.bench_for(targets) is repair.bench_for(dict(targets))
+    with_data = repair.bench_for({**asked, "use_planning_data": True})
+    assert repair.bench_for({**asked, "use_planning_data": True}) is with_data
+    data["stock"] = 2
+    assert repair.bench_for({**asked, "use_planning_data": True}) is not with_data
+
+
+def test_only_the_last_plans_are_remembered():
+    for day in range(repair.OPEN_PLANS + 3):
+        repair.bench_for({**question([{"campaigns": [("BR150", 28)]}], [("BR150", 28)]), "first_day": day})
+    assert len(repair._benches) == repair.OPEN_PLANS

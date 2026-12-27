@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { atMonth, compareFigure, figureInfo, figuresOf, marginOf, orderMoves } from './figures';
+import { atMonth, compareFigure, figureInfo, figuresOf, marginOf, orderMoves, outputByGroup } from './figures';
 import { economics, order, planResult } from './testPlans';
 
 const late = order({ order_no: 'SO-2', open_tons: 40, status: 'late', late_days: 5, ready_date: '2026-12-25' });
@@ -20,6 +20,11 @@ describe('figuresOf', () => {
     expect(marginOf(plan, economics())).toBe(margin(1000));
     expect(marginOf(plan, economics(), 'high')).toBe(margin(1500));
     expect(marginOf(plan, economics({ butadiene_per_ton: 0 }))).toBe(margin(0));
+  });
+
+  it('splits the output and its value by group', () => {
+    expect(outputByGroup(planResult(), economics())).toEqual({ BR150: { tons: 1020, margin: 1020 * 1000 }, VCR412: { tons: 1230, margin: 1230 * 2000 } });
+    expect(outputByGroup(planResult(), null).BR150).toEqual({ tons: 1020, margin: 0 });
   });
 
   it('has no money figures without prices', () => {

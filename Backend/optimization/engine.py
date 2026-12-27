@@ -25,9 +25,11 @@ If ortools is not installed the endpoint falls back to the Phase 1
 sample plan so the rest of the platform keeps working.
 """
 
+import copy
 import os
 import time
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from typing import List, NamedTuple
 
 try:
@@ -67,11 +69,17 @@ OBJ_CHANGEOVER_PENALTY = {
 START_SHARE = 0.2
 
 
+@lru_cache(maxsize=4)
+def _read_config(path: str, changed: float) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        return yaml.safe_load(fh)
+
+
 def _load_config() -> dict:
+    """The plant rules; the file is only read again after it has changed."""
     if yaml is None:
         raise ImportError("pyyaml is not installed")
-    with open(CONFIG_PATH, encoding="utf-8") as fh:
-        return yaml.safe_load(fh)
+    return copy.deepcopy(_read_config(CONFIG_PATH, os.path.getmtime(CONFIG_PATH)))
 
 
 def _display(grade: str) -> str:

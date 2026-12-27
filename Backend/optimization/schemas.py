@@ -176,6 +176,7 @@ class WishedRun(BaseModel):
     earlier: bool = False                           # it may have started before `first`
     later: bool = False                             # it may go on after `last`
     then: Optional[List[str]] = None                # what may follow it; None = anything the rules allow
+    was: Optional[int] = Field(default=None, ge=0, le=MAX_HORIZON_DAYS - 1)     # it moves: its first day in the plan on screen
 
     @model_validator(mode="after")
     def _in_order(self):
@@ -192,10 +193,23 @@ class WishedCleaning(BaseModel):
     start: int = Field(ge=0, le=MAX_HORIZON_DAYS - 1)
 
 
+class HeldRun(BaseModel):
+    """A run the planner has set before, as it is in the plan on screen, and what about it was set."""
+
+    grade: str
+    first: int = Field(ge=0, le=MAX_HORIZON_DAYS - 1)
+    last: int = Field(ge=0, le=MAX_HORIZON_DAYS - 1)
+    start: bool = False                             # its first day
+    least: bool = False                             # it does not get shorter
+    most: bool = False                              # it does not get longer
+    there: bool = False                             # these days make the grade, wherever the run begins and ends
+
+
 class Choice(BaseModel):
     campaigns: Optional[List[ManualCampaign]] = None    # None = the plan on screen, with the run in `keep`
     keep: Optional[WishedRun] = None
     cleaning: Optional[WishedCleaning] = None           # by itself: the plan on screen with that cleaning moved
+    held: List[HeldRun] = Field(default_factory=list, max_length=MAX_HORIZON_DAYS)  # in the order they were set
 
 
 class ChoicesRequest(EvaluateRequest):

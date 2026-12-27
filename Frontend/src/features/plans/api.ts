@@ -75,12 +75,30 @@ export interface WishedRun {
   later?: boolean;
   /** what may follow it; without it, anything the rules allow */
   then?: string[];
+  /** it moves: its first day in the plan on screen. It leaves the days it has */
+  was?: number;
+}
+
+/** A run the planner has set, with its days in the plan on screen, and what about it was set. */
+export interface HeldRun {
+  grade: string;
+  first: number;
+  last: number;
+  /** its first day */
+  start?: boolean;
+  /** it does not get shorter, or longer */
+  least?: boolean;
+  most?: boolean;
+  /** these days make the product, wherever the run begins and ends */
+  there?: boolean;
 }
 
 export interface PlanChoice {
   /** the schedule as the planner would make it; without it, the plan on screen with the run in `keep` */
   campaigns?: Campaign[];
   keep?: WishedRun;
+  /** runs the planner has set before, in that order: the plans leave them as they are where the rules allow it */
+  held?: HeldRun[];
   /** by itself: the plan on screen, with the cleaning that starts on `was` started on another day */
   cleaning?: { pair: Pair; was: number; start: number };
 }
@@ -94,6 +112,8 @@ export interface ReadyPlan {
   orders_on_time: number;
   late_tons: number;
   total_tons: number;
+  /** places in the list of `held` runs that this plan does not leave as they were set */
+  undoes?: number[];
 }
 
 export interface ChoiceAnswer {

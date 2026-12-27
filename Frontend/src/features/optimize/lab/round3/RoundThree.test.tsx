@@ -40,7 +40,7 @@ describe.each(['F3', 'C3'])('design %s', (version) => {
     await waitFor(() => expect(evaluated()).toContain('BR150 5, VCR412 5'));
     expect(asked()).toContainEqual({ campaigns: [{ grade: 'BR150', days: 5 }, { grade: 'VCR412', days: 5 }], keep: { grade: 'BR150', first: 0, last: 4, slide: 5 } });
     expect(await screen.findByText('What changed')).toBeTruthy();
-    expect(screen.getByText('BR150 runs 5 days instead of 4: 10 to 14 Dec')).toBeTruthy();
+    expect(screen.getByText('BR150 runs 5 days, was 4: 10 to 14 Dec')).toBeTruthy();
     expect(screen.getByText('All plant rules are kept')).toBeTruthy();
   });
 

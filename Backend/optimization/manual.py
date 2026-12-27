@@ -223,6 +223,14 @@ def plan_days(cfg: dict, req: dict) -> tuple:
     return dates, [d.weekday() >= 5 or d.isoformat() in holidays for d in dates]
 
 
+def planning_inputs(cfg: dict, req: dict):
+    """Stock, orders and forecast for the plan of a request, as they are now."""
+    from optimization import planning
+
+    dates, _ = plan_days(cfg, req)
+    return planning.load_inputs(list(cfg["grades"].keys()), dates[0], len(dates), int(cfg.get("planning", {}).get("qc_days", 5)), req)
+
+
 def _evaluate(cfg: dict, req: dict, seen: Optional[dict] = None) -> dict:
     """The plan of a request, judged. A caller that judges many schedules of the
     same request passes one `seen`: it keeps what they have in common."""
@@ -254,9 +262,8 @@ def _evaluate(cfg: dict, req: dict, seen: Optional[dict] = None) -> dict:
     down = [any(flags) for flags in zip(*stopped.values())]
     if req.get("use_planning_data"):
         from optimization import planning
-        qc_days = int(cfg.get("planning", {}).get("qc_days", 5))
         if "inputs" not in seen:
-            seen["inputs"] = planning.load_inputs(grades, start, H, qc_days, req)
+            seen["inputs"] = planning_inputs(cfg, req)
         plan_inputs = seen["inputs"]
         demand = planning.group_requirements(plan_inputs, grades)
 

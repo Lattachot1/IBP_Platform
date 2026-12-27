@@ -41,19 +41,31 @@ export function priceOf(economics: Economics, group: string, month: string, whic
   return atMonth(economics.cases[which]?.price[group], month);
 }
 
-/** Output of the plan at forecast prices minus the butadiene in it, in USD. */
-export function marginOf(result: OptimizeResult, economics: Economics, which: EconomicsCaseId = 'base'): number {
-  let usd = 0;
+export interface GroupOutput {
+  tons: number;
+  /** USD: at forecast prices minus the butadiene in it */
+  margin: number;
+}
+
+/** What the plan makes of each group, and what that is worth. */
+export function outputByGroup(result: OptimizeResult, economics: Economics | null, which: EconomicsCaseId = 'base'): Record<string, GroupOutput> {
+  const groups: Record<string, GroupOutput> = {};
   for (const day of result.days) {
     const month = monthOf(day.iso);
-    const butadiene = atMonth(economics.cases[which]?.butadiene, month) ?? 0;
+    const butadiene = atMonth(economics?.cases[which]?.butadiene, month) ?? 0;
     for (const part of day.parts) {
-      const price = priceOf(economics, part.grade, month, which);
-      if (price !== null) usd += part.tons * (price - economics.butadiene_per_ton * butadiene);
+      const price = economics && priceOf(economics, part.grade, month, which);
+      const group = groups[part.grade] ??= { tons: 0, margin: 0 };
+      group.tons += part.tons;
+      if (economics && price !== null) group.margin += part.tons * (price - economics.butadiene_per_ton * butadiene);
     }
   }
-  return usd;
+  return groups;
 }
+
+/** Output of the plan at forecast prices minus the butadiene in it, in USD. */
+export const marginOf = (result: OptimizeResult, economics: Economics, which: EconomicsCaseId = 'base'): number =>
+  Object.values(outputByGroup(result, economics, which)).reduce((usd, group) => usd + group.margin, 0);
 
 /** material number -> plant group */
 export function groupsOfMaterials(result: OptimizeResult): Record<string, string> {

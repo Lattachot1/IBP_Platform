@@ -39,7 +39,7 @@ export interface OrderWords {
 }
 
 export interface PlanWords {
-  /** runs and cleanings, what is gone first */
+  /** runs and cleanings: what is gone first, then what went elsewhere or got shorter */
   plan: string[];
   /** so many of the lines are about what is gone */
   gone: number;
@@ -66,21 +66,24 @@ function planWords(result: OptimizeResult, before: Draft, after: Draft, cleaning
   const name = (grade: string) => dispOf(grade, grades);
   const changes = runChanges(before, after);
   const gone: string[] = [];
+  const shorter: string[] = [];
   const words: string[] = [];
   changes.forEach((c) => {
-    if (c.kind === 'days') words.push(`${name(c.grade)} runs ${plural(c.days, 'day')} instead of ${c.was}: ${dates(result, c.from, c.to)}`);
+    if (c.kind === 'days') (c.days < c.was ? shorter : words).push(`${name(c.grade)} runs ${plural(c.days, 'day')}, was ${c.was}: ${dates(result, c.from, c.to)}`);
     if (c.kind === 'new') words.push(`${name(c.grade)} added: ${dates(result, c.from, c.to)}, ${plural(c.days, 'day')}`);
+    if (c.kind === 'away') shorter.unshift(`${name(c.grade)} moved to ${dates(result, c.from, c.to)}, was ${dates(result, c.wasFrom, c.wasFrom + c.was - 1)}`);
     if (c.kind === 'gone') gone.push(`${name(c.grade)} of ${dates(result, c.from, c.to)} is gone`);
   });
   // runs that only slide along, together
   const moved = new Map<number, string[]>();
-  changes.forEach((c) => { if (c.kind === 'moved') moved.set(c.by, [...(moved.get(c.by) ?? []), name(c.grade)]); });
-  moved.forEach((list, by) => { words.push(`${names(list)} ${list.length > 1 ? 'start' : 'starts'} ${plural(Math.abs(by), 'day')} ${by > 0 ? 'later' : 'earlier'}`); });
+  const first = new Map<number, number>();
+  changes.forEach((c) => { if (c.kind === 'moved') { moved.set(c.by, [...(moved.get(c.by) ?? []), name(c.grade)]); if (!first.has(c.by)) first.set(c.by, c.from); } });
+  moved.forEach((list, by) => { words.push(`${names(list)} ${list.length > 1 ? 'start' : 'starts'} ${plural(Math.abs(by), 'day')} ${by > 0 ? 'later' : 'earlier'}${list.length > 1 ? '' : `, on ${dates(result, first.get(by)!, first.get(by)!)}`}`); });
   cleanings.forEach((c) => {
     if (c.gone) gone.push(`No cleaning of ${c.pair} on ${dates(result, c.from, c.to)} any more`);
     else words.push(`Cleaning of ${c.pair} ${dates(result, c.from, c.to)}${c.was === null ? ', new' : `, was from ${dates(result, c.was, c.was)}`}`);
   });
-  return { plan: [...gone, ...words], gone: gone.length };
+  return { plan: [...gone, ...shorter, ...words], gone: gone.length };
 }
 
 /** What another version of the plan does differently. */
@@ -105,6 +108,9 @@ export function changeWords(session: PlanSession, grades: GradeMeta[]): ChangeWo
     won: orders.better.filter((m) => !isLate(m.order) && m.before && isLate(m.before)).length,
   };
 }
+
+/** "2 fewer orders on time" */
+export const onTimeWords = (more: number) => (more === 0 ? 'as many orders on time' : `${plural(Math.abs(more), more > 0 ? 'more order' : 'fewer order')} on time`);
 
 const either = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} or ${list[list.length - 1]}`);
 

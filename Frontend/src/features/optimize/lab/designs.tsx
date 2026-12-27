@@ -15,6 +15,7 @@ import { RowsTimeline, TimelineDesign } from './round2/TimelineDesign';
 import { Calendar } from './round3/Calendar';
 import { PlanTop } from './round3/PlanTop';
 import { Timeline } from './round3/Timeline';
+import { PlanPage } from './round4/PlanPage';
 
 export interface LabDesign {
   /** what the design draws; without a frame of its own it gets the common one */
@@ -38,4 +39,7 @@ export const DESIGNS: Record<string, LabDesign> = {
   T2: { Design: RowsTimeline, Top: PlanTopTwo },
   F3: { Design: Timeline, Top: PlanTop, tells: true },
   C3: { Design: Calendar, Top: PlanTop, tells: true },
+  FC4: { Design: PlanPage, ownFrame: true },
+  // FC4 with the pains of its test persons solved
+  FC5: { Design: PlanPage, ownFrame: true },
 };

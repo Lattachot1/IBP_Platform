@@ -9,6 +9,8 @@ import type { CleaningFact } from './facts';
 export type RunChange =
   | { kind: 'days'; grade: string; days: number; was: number; from: number; to: number }
   | { kind: 'new' | 'gone'; grade: string; days: number; from: number; to: number }
+  /** it changed places with other runs */
+  | { kind: 'away'; grade: string; days: number; was: number; wasFrom: number; from: number; to: number }
   /** the same days, on other dates */
   | { kind: 'moved'; grade: string; by: number; from: number; to: number };
 
@@ -60,6 +62,14 @@ export function runChanges(before: Draft, after: Draft): RunChange[] {
     else if (old[i].from !== run.from) out.push({ kind: 'moved', by: run.from - old[i].from, ...place });
   });
   old.forEach((run, i) => { if (!kept.has(i)) out.push({ kind: 'gone', grade: run.grade, days: run.days, from: run.from, to: run.from + run.days - 1 }); });
+  // a run that is gone while one of the same product is new went elsewhere
+  out.forEach((run, i) => {
+    if (run.kind !== 'new') return;
+    const [left] = out.filter((c): c is Extract<RunChange, { kind: 'new' | 'gone' }> => c.kind === 'gone' && c.grade === run.grade).sort((a, b) => Math.abs(a.from - run.from) - Math.abs(b.from - run.from));
+    if (!left) return;
+    out[i] = { kind: 'away', grade: run.grade, days: run.days, was: left.days, wasFrom: left.from, from: run.from, to: run.to };
+    out.splice(out.indexOf(left), 1);
+  });
   // what was taken out comes after what is there now on the same day
   return out.sort((a, b) => a.from - b.from || Number(a.kind === 'gone') - Number(b.kind === 'gone'));
 }

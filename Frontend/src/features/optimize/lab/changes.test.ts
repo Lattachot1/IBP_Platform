@@ -27,6 +27,13 @@ describe('runChanges', () => {
   it('takes the run that is near in time when a product comes twice', () => {
     expect(said(before, plan(['BR150B', 7], ['BR360B', 3], ['BR150', 2], ['BR150L', 5]))).toEqual(['days BR150B 4 to 7 from 0', 'gone BR150 3 from 0']);
   });
+  it('knows a run that went to other days from one that is gone', () => {
+    const [change, ...rest] = runChanges(before, plan(['BR150', 9], ['BR150B', 4], ['BR150', 4])).filter((c) => c.grade === 'BR150B');
+    expect(rest).toEqual([]);
+    expect(change).toMatchObject({ kind: 'moved', by: 6, from: 9 });
+    expect(runChanges(plan(['BR150', 3], ['BR150B', 4], ['BR150', 3], ['BR360B', 5]), plan(['BR150', 3], ['BR360B', 5], ['BR150', 3], ['BR150B', 4])).filter((c) => c.kind === 'away' || c.kind === 'gone' || c.kind === 'new'))
+      .toEqual([expect.objectContaining({ kind: 'away', grade: 'BR360B', wasFrom: 10, from: 3 }), expect.objectContaining({ kind: 'away', grade: 'BR150B', wasFrom: 3, from: 11, to: 14 })]);
+  });
   it('is silent about a plan that is the same', () => expect(runChanges(before, before)).toEqual([]));
 });
 

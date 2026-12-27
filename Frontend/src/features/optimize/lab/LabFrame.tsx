@@ -19,8 +19,7 @@ import { NoticeBar } from './round3/NoticeBar';
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && target.matches('input:not([type=range]):not([type=radio]), textarea, select');
 
 /** Undo and redo from the keyboard, wherever the pointer is. */
-export function useUndoKeys(session: PlanSession) {
-  const { jump } = session.editor;
+export function useUndoKeys(session: PlanSession, jump: PlanSession['editor']['jump'] = session.editor.jump) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || isTyping(event.target)) return;
