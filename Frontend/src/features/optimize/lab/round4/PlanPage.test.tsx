@@ -18,7 +18,7 @@ const evaluated = () => (sent['/api/v1/optimize/evaluate'] ?? []).map((b) => (b.
 const asked = () => (sent['/api/v1/optimize/choices'] ?? []).flatMap((b) => b.choices as PlanChoice[]);
 const open = async (view: 'timeline' | 'calendar' | 'list') => {
   window.localStorage.setItem('plan-view', view);
-  openPage(<LabVersionPage params={{ version: 'FC7' }} />);
+  openPage(<LabVersionPage params={{ version: 'FC8' }} />);
   await screen.findByRole('region', { name: view === 'timeline' ? 'Schedule and charts' : view === 'calendar' ? 'Calendar' : 'Runs' });
 };
 const details = () => within(screen.getByRole('complementary', { name: 'Details' }));
@@ -289,4 +289,88 @@ it('keeps the main buttons at hand while the panel is below the screen', async (
   } finally {
     place.mockRestore();
   }
+});
+
+describe('all products', () => {
+  const charts = () => screen.queryAllByRole('img', { name: /^Stock of .* and orders waiting/ }).length;
+  const products = () => within(screen.getByRole('group', { name: 'Product' }));
+
+  it.each(['timeline', 'calendar'] as const)('are on show together in the %s, also beside the details of a run', async (view) => {
+    answer({ '/api/v1/plans/current': threeRuns });
+    await open(view);
+    expect(charts()).toBe(1);
+    fireEvent.click(details().getByRole('button', { name: 'All products' }));
+    expect(details().getByRole('heading', { name: 'All products' })).toBeTruthy();
+    expect(within(details().getByRole('table', { name: 'All products' })).getAllByRole('row').map((row) => row.textContent)).toEqual([
+      'ProductLate, tLate ordersNext run', 'BR15000 of 110 to 14 Dec', 'VCR-41200 of 015 to 22 Dec', 'Together00 of 1',
+    ]);
+    expect(screen.getByRole('img', { name: /^Stock of all products together/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'One by one' }));
+    expect(charts()).toBe(2);
+    expect(screen.getByRole('region', { name: 'Orders of all products' })).toBeTruthy();
+    expect(products().getByRole('button', { name: /^All products/ }).getAttribute('aria-pressed')).toBe('true');
+    // nothing in the plan is chosen
+    expect(run(/^VCR-412, 15/).getAttribute('aria-pressed')).toBe('false');
+
+    // a run can be changed with every product in view
+    fireEvent.keyDown(run(/^VCR-412, 15/), { key: 'Enter' });
+    expect(charts()).toBe(2);
+    fireEvent.click(await details().findByRole('button', { name: /^9 days: 2 orders/ }));
+    await waitFor(() => expect(evaluated()).toEqual(['BR150 5, VCR412 9, BR150 6']));
+    expect(charts()).toBe(2);
+
+    // and back to one product
+    fireEvent.click(screen.getByRole('button', { name: /^BR150, .*: show only this product$/ }));
+    expect(charts()).toBe(1);
+    expect(details().getByRole('heading', { name: 'BR150' })).toBeTruthy();
+    expect(products().getByRole('button', { name: /^BR150/ }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('keep the day with two products and the reactors in sight', async () => {
+    answer({ '/api/v1/plans/current': threeRuns });
+    await open('timeline');
+    fireEvent.keyDown(run(/^VCR-412, 15/), { key: 'Enter' });
+    expect(details().getByText('15 Dec makes two products: 100 t of BR150, then 80 t of VCR-412')).toBeTruthy();
+    expect(details().getByText(/^on (RX|all 4 reactors)/)).toBeTruthy();
+    expect(screen.getAllByRole('img', { name: /^RX\d-\d: VCR-412, 15 to 23 Dec$/ }).length).toBeGreaterThan(0);
+  });
+
+  it('stay on show in the other views, and end the choice of a day', async () => {
+    answer({ '/api/v1/plans/current': threeRuns });
+    await open('timeline');
+    fireEvent.click(details().getByRole('button', { name: 'Add a run' }));
+    fireEvent.click(products().getByRole('button', { name: /^All products/ }));
+    expect(details().queryByText(/^Pick its first day/)).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'List' }));
+    expect(details().getByRole('heading', { name: 'All products' })).toBeTruthy();
+    fireEvent.click(details().getByRole('button', { name: 'VCR-412' }));
+    expect(details().getByRole('heading', { name: 'VCR-412' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Orders of the product' })).toBeTruthy();
+  });
+});
+
+describe('the output by day', () => {
+  it('shows a block for each day, two on a day with two products, and opens a product into its types', async () => {
+    answer({ '/api/v1/plans/current': threeRuns });
+    await open('list');
+    fireEvent.click(screen.getByRole('tab', { name: 'Output by day' }));
+    const table = within(screen.getByRole('region', { name: 'Output by day' }));
+    const row = (name: RegExp) => within(table.getByRole('row', { name }));
+    // 15 Dec goes over from one product to the other
+    expect(row(/^BR150/).getByTitle(/^15 Dec: 100 t of BR150, on /).textContent).toBe('100');
+    expect(row(/^VCR-412/).getByTitle(/^15 Dec: 80 t of VCR-412, on /).textContent).toBe('80');
+    expect(row(/^VCR-412/).getByTitle('16 Dec: 230 t of VCR-412, on all 4 reactors')).toBeTruthy();
+    expect(row(/^All products/).getByTitle('15 Dec makes two products: 100 t of BR150, then 80 t of VCR-412').textContent).toBe('180');
+    // the reactors of the days, without a break
+    expect(row(/^Reactors/).getAllByTitle(/^Made on /).map((stretch) => stretch.textContent)).toEqual(['RX1-2', 'all 4', 'RX1-2']);
+
+    const rows = () => table.getAllByRole('row').length;
+    const closed = rows();
+    fireEvent.click(table.getByRole('button', { name: 'VCR-412' }));
+    expect(rows()).toBe(closed + 1);
+    fireEvent.click(table.getByRole('button', { name: 'Show all types' }));
+    expect(rows()).toBe(closed + 2);
+    fireEvent.click(table.getByRole('button', { name: 'Hide the types' }));
+    expect(rows()).toBe(closed);
+  });
 });

@@ -32,18 +32,19 @@ function running(values: number[]): number[] {
   return values.map((v) => { sum += v; return sum; });
 }
 
-export function productView(result: OptimizeResult, group: string): ProductView {
-  const products = (result.planning?.products ?? []).filter((p) => p.group === group);
+/** `group` null: every product together. */
+export function productView(result: OptimizeResult, group: string | null): ProductView {
+  const products = (result.planning?.products ?? []).filter((p) => group === null || p.group === group);
   const materials = new Set(products.map((p) => p.material_no));
-  const only = (o: PlannedOrder) => materials.has(o.material_no);
+  const only = (o: PlannedOrder) => group === null || materials.has(o.material_no);
   const perDay = (value: (p: (typeof products)[number], day: number) => number) =>
     result.days.map((_, day) => products.reduce((sum, p) => sum + value(p, day), 0));
   const orders = (result.planning?.orders ?? []).filter((o) => o.in_horizon && only(o));
   const due = ordersByDueDay(result, only);
   const shipped = running(perDay((p, day) => p.shipped[day] ?? 0));
-  const made = result.days.map((day) => total(day.parts.filter((p) => p.grade === group).map((p) => p.tons)));
+  const made = result.days.map((day) => total(day.parts.filter((p) => group === null || p.grade === group).map((p) => p.tons)));
   return {
-    group,
+    group: group ?? 'every product',
     made,
     stock: perDay((p, day) => Math.max(0, p.stock[day] ?? 0)),
     waiting: overdueByDay(result, only),

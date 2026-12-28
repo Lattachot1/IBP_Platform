@@ -36,6 +36,17 @@ describe('productView', () => {
     expect(view.available.slice(0, 4)).toEqual([50, 50, 50, 150]);
   });
 
+  it('counts every product together', () => {
+    const every = productView(planResult([
+      order({ due_date: '2026-12-12', ready_date: '2026-12-14', late_days: 2, status: 'late' }),
+      order({ order_no: 'SO-3', material_no: '990501', due_date: '2026-12-12', open_tons: 40 }),
+    ]), null);
+    expect(every.orders).toHaveLength(2);
+    expect(every.lateTons).toBe(100);
+    expect(every.made.slice(3, 6)).toEqual([230, 180, 230]);
+    expect(every.due[2]).toMatchObject({ onTime: 40, late: 100 });
+  });
+
   it('starts with the product that has the most late tons', () => {
     expect(mostUrgent(result, ['VCR412', 'BR150'])).toBe('BR150');
   });

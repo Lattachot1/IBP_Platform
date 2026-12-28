@@ -48,7 +48,7 @@ export function useDays(session: PlanSession, pick: Pick, planner: Planner) {
   const firstDay = useFirstDay(session);
   const about = aboutRun(pick.campaign, pick.cleaning);
   const [choosing, setChoosing] = useState<{ what: DayWhat; about: string } | null>(null);
-  const open = choosing?.about === `${pick.group}${about}` ? choosing.what : null;
+  const open = !pick.overview && choosing?.about === `${pick.group}${about}` ? choosing.what : null;
   /** a run is in the planner's hand */
   const [carried, setCarried] = useState<string | null>(null);
 

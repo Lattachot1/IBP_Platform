@@ -44,21 +44,33 @@ interface Wish {
   last: number;
 }
 
-/** What the page is about: a run, a product, or a cleaning. */
+/** What the page is about: a run, a product, a cleaning, or every product. */
 export function usePick(focus: Focus, draft: Draft | undefined, today: number | null) {
   const [cleaning, setCleaning] = useState<{ pair: Pair; nth: number } | null>(null);
+  /** the charts and the orders are about every product; else about the one that is chosen */
+  const [all, setAll] = useState(false);
+  /** all of them in one chart; else one under the other */
+  const [together, setTogether] = useState(true);
+  /** and nothing in the plan is chosen: the panel is about every product, too */
+  const [overview, setOverview] = useState(false);
   const [shift, setShift] = useState(false);
   const [notice, say] = useState<Notice | null>(null);
   /** the run the last edit was about: a plan that repairs what it broke leaves this run alone */
   const [wish, setWish] = useState<Wish | null>(null);
   const wishFor = (of: Draft, index: number) => { const first = campaignStarts(of)[index]; setWish({ grade: of.campaigns[index].grade, first, last: first + of.campaigns[index].days - 1 }); };
-  /** choosing a run or a product ends the look at a cleaning */
-  const leaving = <A extends unknown[]>(act: (...args: A) => void) => (...args: A) => { setCleaning(null); say(null); act(...args); };
+  /** choosing a run or a product ends the look at a cleaning, or at all products */
+  const leaving = <A extends unknown[]>(act: (...args: A) => void) => (...args: A) => { setCleaning(null); setOverview(false); say(null); act(...args); };
   return {
     ...focus,
     show: leaving(focus.show),
     selectRun: leaving(focus.selectRun),
-    selectGroup: leaving((group: string) => focus.show(draft ? firstRunOf(draft, group, today) : null, group)),
+    selectGroup: leaving((group: string) => { setAll(false); focus.show(draft ? firstRunOf(draft, group, today) : null, group); }),
+    all,
+    together,
+    setTogether,
+    overview,
+    /** A run that is chosen after this has its details beside the charts of every product. */
+    selectAll: leaving(() => { setAll(true); setOverview(true); }),
     /** `keep`: the run on `day` is what the planner wants; without it, the change is about something that went away */
     change: leaving((next: Draft, day: number, keep = true) => {
       const done = normalize(next);
@@ -72,7 +84,7 @@ export function usePick(focus: Focus, draft: Draft | undefined, today: number | 
     onKey: leaving(focus.onKey),
     /** `nth` counts the cleanings of the pair from the start of the plan */
     cleaning,
-    selectCleaning: (pair: Pair, nth: number) => setCleaning({ pair, nth }),
+    selectCleaning: (pair: Pair, nth: number) => { setOverview(false); setCleaning({ pair, nth }); },
     /** Go on with the plan a choice leads to, and stay on the run it is about. */
     take: leaving((next: ReadyPlan, grade: string, day: number) => focus.change(next.draft, dayNear(next.draft, grade, day), true)),
     notice,

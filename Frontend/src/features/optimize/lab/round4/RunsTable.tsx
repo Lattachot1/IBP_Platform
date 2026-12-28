@@ -8,6 +8,7 @@ import { dispOf, gradeColor } from '../../grades';
 import { campaignStarts, conflictDaysOf } from '../../manualPlan';
 import type { PlanSession } from '../../PlanSession';
 import { cleaningsOf } from '../facts';
+import { reactorsOf } from '../reactors';
 import { useFirstDay } from '../useChoices';
 import type { Tools } from './drags';
 import { ownOf } from './edits';
@@ -31,14 +32,14 @@ export function RunsTable({ session, tools }: { session: PlanSession; tools?: To
     ? <button type="button" aria-pressed={on} className={`${NAME} rounded hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ube-600`}>{children}</button>
     : <span className={NAME}>{children}</span>);
   return (
-    <div className="grid min-w-0 gap-4 print:grid-cols-[3fr_2fr] print:items-start">
+    <div className="grid min-w-0 gap-4 print:[&_td]:py-1 print:[&_th]:py-1">
       <section className="card table-scroll print:border-0 print:shadow-none" aria-label="Runs">
         <table className="data-table text-[13px] print:text-[9.5pt]">
-          <thead><tr><th>Product</th><th>First day</th><th>Last day</th><th className="num">Days</th><th className="num">Tons</th></tr></thead>
+          <thead><tr><th>Product</th><th>First day</th><th>Last day</th><th className="num">Days</th><th className="num">Tons</th><th>Reactors</th></tr></thead>
           <tbody>
             {draft.campaigns.map((run, i) => {
               const last = starts[i] + run.days - 1;
-              const on = !!pick && pick.campaign === i && !pick.cleaning;
+              const on = !!pick && pick.campaign === i && !pick.cleaning && !pick.overview;
               const breaks = Array.from({ length: run.days }, (_, d) => starts[i] + d).some((d) => broken.has(d));
               return (
                 <tr key={i} className={`${last < firstDay ? 'text-slate-500' : ''} ${pick ? (on ? ON : LINE) : ''}`} onClick={pick && (() => pick.selectRun(i))}>
@@ -48,7 +49,7 @@ export function RunsTable({ session, tools }: { session: PlanSession; tools?: To
                     {pick && breaks && <span className="ml-2 text-xs font-medium text-rose-700">breaks a plant rule</span>}
                   </td>
                   <td className="whitespace-nowrap">{date(starts[i])}</td><td className="whitespace-nowrap">{date(last)}</td>
-                  <td className="num">{run.days}</td><td className="num">{formatRounded(tons[i])}</td>
+                  <td className="num">{run.days}</td><td className="num">{formatRounded(tons[i])}</td><td>{reactorsOf(result, starts[i], last)}</td>
                 </tr>
               );
             })}

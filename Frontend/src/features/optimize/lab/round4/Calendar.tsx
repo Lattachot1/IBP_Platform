@@ -16,7 +16,9 @@ import { cleaningsOf, lowestStock } from '../facts';
 import { Orders } from '../Orders';
 import { useToday } from '../pick';
 import { useFirstDay } from '../useChoices';
+import { firstShare, reactorsOf, twoProducts } from '../reactors';
 import { dates } from '../words';
+import { AllCharts } from './AllProducts';
 import { Aside } from './Aside';
 import { DearMark, ProductChoices, Waiting, choiceLabel, isDear, mostOf, tintOf, useCoarse, usePanelTip, usePressDay } from './choices';
 import { CarryTip, carried, useCarry, useRunKeys, type Tools } from './drags';
@@ -28,6 +30,8 @@ import '../lab.css';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const GUTTER = 44;
+/** with the names of the products in it */
+const ALL_GUTTER = 68;
 const WEEK_H = 90;
 /** below this a day has no room for words */
 const NARROW_DAY = 72;
@@ -95,7 +99,7 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
   const starts = campaignStarts(draft);
   const tons = campaignTons(draft, result);
   const range = marked && marked.plan === plan!.draft ? marked : null;
-  const run = inHand ? inHand.index : pick.cleaning || range ? null : pick.campaign;
+  const run = inHand ? inHand.index : pick.cleaning || pick.overview || range ? null : pick.campaign;
   const busy = !!carry.pointer || !!inHand;
 
   const monday = mondayOf(result.start_date);
@@ -108,6 +112,7 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
   const view = productView(result, pick.group);
   const before = base && productView(base, pick.group);
   const chart = { result, view, before, axis: { gutter: GUTTER, dayW: Math.max(3, (room - GUTTER) / count) }, day, today, onDay: setDay, onHover: show, onLeave: hide, dates: true };
+  const shownOrders = pick.all ? null : pick.group;
   const cleaningDays = rules?.cleaning_days ?? 7;
   const cleanings = cleaningsOf({ result, origin, rules });
   const nthOf = (c: (typeof cleanings)[number]) => cleanings.filter((other) => other.pair === c.pair).indexOf(c);
@@ -149,6 +154,7 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
           ? <div>Changes from {dispOf(parts[0].grade, grades)} to {dispOf(parts[1].grade, grades)}: {formatRounded(parts[0].tons)} t and {formatRounded(parts[1].tons)} t</div>
           : parts.map((p) => <div key={p.grade}>Makes {formatRounded(p.tons)} t of {dispOf(p.grade, grades)}</div>)}
         <div>{load.orders.length ? `${plural(load.orders.length, 'order')} to load, ${formatRounded(load.onTime + load.late)} t${load.late ? `, ${formatRounded(load.late)} t of it late` : ''}` : 'Nothing to load'}</div>
+        <div>On {reactorsOf(result, d, d)}</div>
         {(p1 === 'clean' || p2 === 'clean') && <div>Cleaning of {p1 === 'clean' ? 'RX1-2' : 'RX3-4'}</div>}
       </>
     );
@@ -277,13 +283,17 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
 
                 {runPieces.map((piece) => {
                   const { grade, days } = draft.campaigns[piece.key];
-                  const strong = grade === pick.group;
+                  const strong = pick.all || grade === pick.group;
                   const on = piece.key === run;
                   const set = ownOf({ draft, held: planner.held }, piece.key).length > 0;
                   const over = today === null ? 0 : Math.max(0, Math.min(1, (today - piece.from) / piece.days));
                   const color = strong ? gradeColor(grade) : `color-mix(in srgb, ${gradeColor(grade)} 26%, white)`;
                   const pale = `color-mix(in srgb, ${gradeColor(grade)} ${strong ? 55 : 12}%, white)`;
                   const [start, end] = [starts[piece.key], starts[piece.key] + days];
+                  // on its first day the run before it may still be on
+                  const share = piece.first && !inHand && piece.key > 0 ? firstShare(result.days[start].parts) : null;
+                  const shared = share === null ? 0 : ((narrow ? Math.min(share, 0.4) : share) / piece.days) * 100;
+                  const other = shared ? draft.campaigns[piece.key - 1].grade : '';
                   return (
                     <div
                       key={`r${piece.key}`} role="button" tabIndex={piece.first && !choosing ? 0 : -1} aria-pressed={on}
@@ -292,7 +302,7 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
                       style={{
                         ...placed(piece, week), top: 23, height: choosing ? 14 : 25, color: strong && !over ? gradeInk(grade) : '#0f172a',
                         background: over > 0 ? `linear-gradient(90deg, ${pale} ${over * 100}%, ${color} ${over * 100}%)` : color,
-                        borderLeft: piece.first ? `4px solid ${gradeColor(grade)}` : undefined, ...(choosing ? { borderRadius: 3 } : {}), cursor: start < firstDay ? 'pointer' : undefined,
+                        borderLeft: piece.first ? `4px solid ${gradeColor(shared ? other : grade)}` : undefined, ...(choosing ? { borderRadius: 3 } : {}), cursor: start < firstDay ? 'pointer' : undefined,
                       }}
                       onPointerDown={(event) => { if (event.pointerType !== 'touch') moveRun(event, piece.key); }}
                       onClick={(event) => { if ((event.nativeEvent as globalThis.PointerEvent).pointerType === 'touch') { setMarked(null); pick.selectRun(piece.key); } }}
@@ -303,7 +313,8 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
                         show(event, (
                           <>
                             <div className="font-semibold text-slate-900">{dispOf(grade, grades)}, {plural(days, 'day')}</div>
-                            <div>{dates(result, start, end - 1)}, {formatRounded(tons[piece.key])} t</div>
+                            <div>{dates(result, start, end - 1)}, {formatRounded(tons[piece.key])} t, on {reactorsOf(result, start, end - 1)}</div>
+                            {[start, end].map((d) => { const words = twoProducts(result, grades, d); return words && <div key={d}>{words}</div>; })}
                             <div className="text-slate-700">{end < firstDay ? 'This run is over' : start < firstDay ? 'It has started: pull its end to change its length' : 'Drag it to move it, pull its end to change its length'}</div>
                             {set && <div>Set by you: later changes leave it alone</div>}
                           </>
@@ -311,7 +322,8 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
                       }}
                       onPointerLeave={hide}
                     >
-                      <span className={`pointer-events-none block truncate px-2 text-xs font-semibold ${choosing ? 'text-[11px] leading-[14px]' : 'leading-[25px]'}`}>{dispOf(grade, grades)}{piece.first && piece.days > (narrow ? 2 : 1) ? `, ${plural(days, 'day')}` : ''}{set && piece.first && <Pin className="mb-0.5 ml-1 inline h-3 w-3" fill="currentColor" aria-hidden="true" />}</span>
+                      {shared > 0 && <span className="pointer-events-none absolute inset-y-0 -left-1 border-r-2 border-white" style={{ width: `calc(${shared}% + 4px)`, background: pick.all || other === pick.group ? gradeColor(other) : `color-mix(in srgb, ${gradeColor(other)} 40%, white)` }} />}
+                      <span className={`pointer-events-none block truncate px-2 text-xs font-semibold ${choosing ? 'text-[11px] leading-[14px]' : 'leading-[25px]'}`} style={shared ? { marginLeft: `${shared}%` } : undefined}>{dispOf(grade, grades)}{piece.first && piece.days > (narrow ? 2 : 1) ? `, ${plural(days, 'day')}` : ''}{piece.first && !narrow && piece.days > 2 && !inHand && ` on ${reactorsOf(result, start, end - 1)}`}{set && piece.first && <Pin className="mb-0.5 ml-1 inline h-3 w-3" fill="currentColor" aria-hidden="true" />}</span>
                       {piece.last && piece.key < draft.campaigns.length - 1 && end >= firstDay && !choosing && <span className="bar-end" title="Pull to change the length" onPointerDown={(event) => stretchRun(event, piece.key)} />}
                     </div>
                   );
@@ -346,7 +358,7 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
         </div>
 
         <div className="overflow-x-auto px-4 pb-3 pt-2.5">
-          <h3 className="text-[13px] font-semibold text-slate-900">Days the reactors work between two cleanings</h3>
+          <h3 className="text-[13px] font-semibold text-slate-900">What each pair of reactors makes, and its days of work since the last cleaning</h3>
           <div className="relative h-5 text-xs tabular-nums leading-5 text-slate-700" style={{ marginLeft: RX_GUTTER, width: (count - rowsFrom) * rowsDay }} aria-hidden="true">
             {result.days.map((d, i) => (i >= rowsFrom && isMonday(d.iso) ? <span key={d.iso} className="absolute whitespace-nowrap" style={{ left: (i - rowsFrom) * rowsDay }}>{Number(d.iso.slice(8)) < 8 || i === rowsFrom ? formatShortDay(d.iso) : Number(d.iso.slice(8))}</span> : null))}
           </div>
@@ -381,20 +393,28 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
             session={session} tools={tools} grid={false} day={aim} onDay={setAim}
             extra={!choosing && (
               <div ref={charts} className="space-y-3">
-                <div>
-                  <ChartHead title="In stock and orders waiting, tons"><StockKeys view={view} before={!!before} /></ChartHead>
-                  <StockChart {...chart} dates={false} height={120} lowest={lowestStock(view, today ?? 0)} />
-                </div>
-                <div>
-                  <ChartHead title="Orders to load each day, tons"><DueKeys /></ChartHead>
-                  <DueChart {...chart} height={58} names={productNames} />
-                </div>
+                {pick.all ? (
+                  <div>
+                    <AllCharts session={session} pick={pick} heights={{ one: 200, each: 290 }} axis={{ gutter: ALL_GUTTER, dayW: Math.max(3, (room - ALL_GUTTER) / count) }} day={day} today={today} onDay={setDay} onHover={show} onLeave={hide} dates />
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <ChartHead title="In stock and orders waiting, tons"><StockKeys view={view} before={!!before} /></ChartHead>
+                      <StockChart {...chart} dates={false} height={120} lowest={lowestStock(view, today ?? 0)} />
+                    </div>
+                    <div>
+                      <ChartHead title="Orders to load each day, tons"><DueKeys /></ChartHead>
+                      <DueChart {...chart} height={58} names={productNames} />
+                    </div>
+                  </>
+                )}
               </div>
             )}
           />
         )}
       </Aside>
-      <section className="card min-w-0 px-5 py-4" aria-label="Orders of the product"><Orders key={pick.group} session={session} group={pick.group} most={6} wide /></section>
+      <section className="card min-w-0 px-5 py-4" aria-label={pick.all ? 'Orders of all products' : 'Orders of the product'}><Orders key={shownOrders} session={session} group={shownOrders} most={6} wide /></section>
       <HoverCard above={busy} hover={carry.pointer ? { ...carry.pointer, content: <CarryTip session={session} what={carry.pointer.what} tools={tools} /> }
         : marking ? null : hover ?? tip.hover} />
     </div>

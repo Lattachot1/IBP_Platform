@@ -16,7 +16,9 @@ import { lowestStock } from '../facts';
 import { Orders } from '../Orders';
 import { useToday } from '../pick';
 import { useFirstDay } from '../useChoices';
+import { firstShare, reactorsOf, twoProducts } from '../reactors';
 import { dates } from '../words';
+import { AllCharts } from './AllProducts';
 import { Aside } from './Aside';
 import { MiniPlan, useCoarse } from './choices';
 import { CarryTip, carried, useCarry, useRunKeys, type Tools } from './drags';
@@ -27,16 +29,18 @@ import { SidePanel } from './SidePanel';
 import '../lab.css';
 
 const NARROWEST_DAY = 11;
-const GUTTER = 60;
+const GUTTER = 68;
 const LANE_H = 80;
 /** the plan before the changes, under the lane */
 const WAS_H = 7;
+/** the product that is still made on the first day of a run, in the corner of it */
+const LEAST_TAB = 10;
 /** a letter of the name in a run, in px */
 const LETTER = 7.8;
 /** and one of the small letters that a short run takes to keep its name flat */
 const SMALL_LETTER = 6.7;
 
-/** The plan on one line from this week on, the charts of the chosen product on the same days under it, and its controls beside it. */
+/** The plan on one line from this week on, the charts of the chosen product, or of all of them, on the same days under it, and its controls beside it. */
 export function Timeline({ session, tools }: { session: PlanSession; tools: Tools }) {
   const { plan, grades, productNames } = session;
   const { pick, planner, days: choice } = tools;
@@ -71,7 +75,9 @@ export function Timeline({ session, tools }: { session: PlanSession; tools: Tool
   const views = grades.map((g) => productView(result, g.id));
   const view = views[Math.max(0, grades.findIndex((g) => g.id === pick.group))];
   const before = base && productView(base, view.group);
-  const chart = { result, view, before, axis, day, bare: true, onDay: setDay, onHover: show, onLeave: hide };
+  const pointer = { axis, day, bare: true, onDay: setDay, onHover: show, onLeave: hide };
+  const chart = { ...pointer, result, view, before };
+  const shownOrders = pick.all ? null : view.group;
   const hint = useCoarse() ? 'Tap a run or a cleaning for its details and to change it.' : 'Drag a run or a cleaning to move it. Pull the right edge of a run to change its length. Click for details.';
   const every = dayW >= 17;
   const months = result.days.flatMap(({ iso }, i) => {
@@ -92,11 +98,13 @@ export function Timeline({ session, tools }: { session: PlanSession; tools: Tool
     if (end <= from) return null;
     const name = dispOf(run.grade, grades);
     const [left, right] = [x(Math.max(starts[i], from)), x(end)];
+    // on its first day the run before it may still be on
+    const shared = inHand || starts[i] < from ? null : firstShare(result.days[starts[i]].parts);
     const w = right - left - 2;
     const mine = inHand?.index === i;
-    const on = inHand ? mine : pick.campaign === i && !pick.cleaning;
+    const on = inHand ? mine : pick.campaign === i && !pick.cleaning && !pick.overview;
     const set = ownOf({ draft, held: planner.held }, i).length > 0;
-    const shown = run.grade === view.group;
+    const shown = pick.all || run.grade === view.group;
     const breaks = Array.from({ length: run.days }, (_, d) => starts[i] + d).some((d) => broken.has(d));
     const period = dates(result, starts[i], end - 1);
     const tight = w < name.length * LETTER + 16;
@@ -122,7 +130,8 @@ export function Timeline({ session, tools }: { session: PlanSession; tools: Tool
           show(event, (
             <>
               <div className="font-semibold text-slate-900">{name}, {plural(run.days, 'day')}</div>
-              <div>{period}{!inHand && `, ${formatRounded(tons[i])} t`}</div>
+              <div>{period}{!inHand && `, ${formatRounded(tons[i])} t, on ${reactorsOf(result, starts[i], end - 1)}`}</div>
+              {!inHand && [starts[i], end].map((d) => { const words = twoProducts(result, grades, d); return words && <div key={d}>{words}</div>; })}
               <div className="text-slate-700">{end < firstDay ? 'This run is over' : starts[i] < firstDay ? 'It has started: pull its right edge to change its length' : 'Drag it to move it, pull its right edge to change its length'}</div>
               {set && <div className="text-slate-700">Set by you: later changes leave it alone</div>}
             </>
@@ -141,6 +150,9 @@ export function Timeline({ session, tools }: { session: PlanSession; tools: Tool
             <span className="text-xs tabular-nums">{tight ? `${run.days} d` : plural(run.days, 'day')}</span>
             {w >= 74 && !inHand && <span className="text-xs tabular-nums">{formatRounded(tons[i])} t</span>}
           </span>
+        )}
+        {shared !== null && i > 0 && dayW >= 14 && (
+          <span className="pointer-events-none absolute bottom-0 left-0 h-[18px] rounded-tr-[5px] border-r-2 border-t-2 border-white" style={{ width: Math.max(LEAST_TAB, shared * dayW), marginLeft: w < 18 ? -2 : -4, background: pick.all || draft.campaigns[i - 1].grade === view.group ? gradeColor(draft.campaigns[i - 1].grade) : `color-mix(in srgb, ${gradeColor(draft.campaigns[i - 1].grade)} 60%, white)` }} />
         )}
         {i < draft.campaigns.length - 1 && end >= firstDay && <span className="grip right-0" style={w < 60 ? { width: 7 } : undefined} onPointerDown={(event) => pullEnd(event, i)} />}
         {set && <Pin className={`pointer-events-none absolute ${w < 60 ? 'inset-x-0 bottom-0.5 mx-auto' : 'bottom-1.5 right-3'} h-3 w-3`} fill="currentColor" aria-hidden="true" />}
@@ -204,19 +216,23 @@ export function Timeline({ session, tools }: { session: PlanSession; tools: Tool
             <ReactorRows session={session} pick={pick} choice={choice} carry={carry} axis={axis} day={busy ? null : day} aim={choice.what === 'clean' ? aim : null} onHover={show} onLeave={hide} />
 
             <div className="relative mt-4">
-              <div className="sticky left-0 z-10 w-max max-w-full bg-white pr-2"><ChartHead title={`${dispOf(view.group, grades)} in stock and orders waiting, tons`}><StockKeys view={view} before={!!before} /></ChartHead></div>
-              <StockChart {...chart} height={164} lowest={lowestStock(view, today ?? 0)} />
+              {pick.all ? <AllCharts {...pointer} session={session} pick={pick} heights={{ one: 220, each: 400 }} /> : (
+                <>
+                  <div className="sticky left-0 z-10 w-max max-w-full bg-white pr-2"><ChartHead title={`${dispOf(view.group, grades)} in stock and orders waiting, tons`}><StockKeys view={view} before={!!before} /></ChartHead></div>
+                  <StockChart {...chart} height={164} lowest={lowestStock(view, today ?? 0)} />
+                </>
+              )}
             </div>
             <div className="relative mt-3">
-              <div className="sticky left-0 z-10 w-max max-w-full bg-white pr-2"><ChartHead title={`${dispOf(view.group, grades)} orders to load each day, tons`}><DueKeys /></ChartHead></div>
-              <DueChart {...chart} height={92} names={productNames} />
+              <div className="sticky left-0 z-10 w-max max-w-full bg-white pr-2"><ChartHead title={pick.all ? 'Orders of all products to load each day, tons' : `${dispOf(view.group, grades)} orders to load each day, tons`}><DueKeys /></ChartHead></div>
+              <DueChart {...chart} view={pick.all ? productView(result, null) : view} height={92} names={productNames} />
             </div>
           </div>
         </div>
       </section>
 
       <Aside><SidePanel session={session} tools={tools} day={aim} onDay={setAim} /></Aside>
-      <section className="card min-w-0 px-5 py-4" aria-label="Orders of the product"><Orders key={view.group} session={session} group={view.group} most={9} wide /></section>
+      <section className="card min-w-0 px-5 py-4" aria-label={pick.all ? 'Orders of all products' : 'Orders of the product'}><Orders key={shownOrders} session={session} group={shownOrders} most={9} wide /></section>
       <HoverCard above={busy} hover={carry.pointer ? { ...carry.pointer, content: <CarryTip session={session} what={carry.pointer.what} tools={tools} /> } : hover} />
     </div>
   );

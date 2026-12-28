@@ -11,9 +11,9 @@ import type { ProductView } from './productView';
 /** Orders on their loading date and orders past it, as in the Gantt of the plan page. */
 export const READY = '#94a3b8';
 export const LATE = '#dc2626';
-const BEFORE = '#334155';
+export const BEFORE = '#334155';
 /** room for the numbers of the axis above the top line */
-const HEAD = 8;
+export const HEAD = 8;
 /** and under the lowest one */
 const FOOT = 7;
 
@@ -27,7 +27,7 @@ export interface Axis {
 
 export type ShowHover = (event: { clientX: number; clientY: number }, content: ReactNode) => void;
 
-interface ChartProps {
+export interface ChartProps {
   result: OptimizeResult;
   view: ProductView;
   /** the product before the planner's changes, dashed */
@@ -86,7 +86,7 @@ export function ChartHead({ title, children }: { title: string; children?: React
 }
 
 /** Grid, axis numbers, weekends, crosshair and the pointer: the frame of every chart along the days. */
-function DayFrame({ result, axis, height, dates, mark, bare, today, ticks, y, day, onDay, onHover, onLeave, label, tip, children }: Omit<ChartProps, 'view' | 'before' | 'lowest'> & {
+export function DayFrame({ result, axis, height, dates, mark, bare, today, ticks, y, day, onDay, onHover, onLeave, label, tip, children }: Omit<ChartProps, 'view' | 'before' | 'lowest'> & {
   ticks: number[];
   y: (tons: number) => number;
   label: string;
@@ -97,6 +97,8 @@ function DayFrame({ result, axis, height, dates, mark, bare, today, ticks, y, da
   const width = result.days.length * dayW;
   const left = from * dayW;
   const clip = useId().replace(/:/g, '');
+  /** too near to the first day, it takes the place of its date */
+  const firstMonday = result.days.findIndex((d) => isMonday(d.iso));
   return (
     <svg
       width={gutter + width - left}
@@ -114,8 +116,8 @@ function DayFrame({ result, axis, height, dates, mark, bare, today, ticks, y, da
     >
       {left > 0 && <clipPath id={clip}><rect x={left} width={width - left} y={0} height={height} /></clipPath>}
       <g transform={`translate(${gutter - left} 0)`}>
-        {dates && result.days.map((d, i) => (i >= from && (isMonday(d.iso) || (i === 0 && !isMonday(result.days[1]?.iso ?? d.iso))) ? (
-          <text key={d.iso} x={(i + 0.5) * dayW} y={height + 11} textAnchor="middle" fontSize={11} fill="#475569">{Number(d.iso.slice(8)) < 8 || i === 0 ? formatShortDay(d.iso) : Number(d.iso.slice(8))}</text>
+        {dates && result.days.map((d, i) => (i >= from && (isMonday(d.iso) || (i === 0 && firstMonday * dayW > 40)) ? (
+          <text key={d.iso} x={(i + 0.5) * dayW} y={height + 11} textAnchor="middle" fontSize={11} fill="#475569">{Number(d.iso.slice(8)) < 8 || i === 0 || (i === firstMonday && firstMonday * dayW <= 40) ? formatShortDay(d.iso) : Number(d.iso.slice(8))}</text>
         ) : null))}
         {ticks.map((tick) => <text key={tick} x={left - 8} y={y(tick)} dy="0.32em" textAnchor="end" fontSize={11} fill="#475569" className="tabular-nums">{formatRounded(Math.abs(tick))}</text>)}
       </g>
@@ -146,6 +148,39 @@ function column(x: number, w: number, from: number, to: number): string {
 
 const columnWidth = (dayW: number) => Math.min(20, Math.max(3, dayW - 3));
 
+/** Waiting orders as columns that hang from zero, and what waited before the changes. */
+export function WaitingMarks({ values, before, y, dayW }: { values: number[]; before: number[] | null; y: (tons: number) => number; dayW: number }) {
+  const w = columnWidth(dayW);
+  // only where something waited: elsewhere the line would lie on the axis
+  const steps = (of: number[]) => of.map((v, i) => {
+    if (v <= 0) return '';
+    const from = of[i - 1] > 0 ? 'L' : `M${i * dayW} ${y(0)}L`;
+    return `${from}${i * dayW} ${y(-v).toFixed(1)}H${(i + 1) * dayW}${of[i + 1] > 0 ? '' : `V${y(0)}`}`;
+  }).join('');
+  return (
+    <>
+      {/* few tons are still seen */}
+      {values.map((v, i) => (v > 0 ? <path key={i} d={column((i + 0.5) * dayW - w / 2, w, y(0), Math.max(y(-v), y(0) + 2.5))} fill={LATE} /> : null))}
+      {before && <path d={steps(before)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" />}
+    </>
+  );
+}
+
+/** The stock as a line, the waiting orders under it, and both before the changes. */
+export function StockMarks({ view, before, y, dayW }: { view: ProductView; before: ProductView | null; y: (tons: number) => number; dayW: number }) {
+  const mid = (i: number) => (i + 0.5) * dayW;
+  const line = (values: number[]) => values.map((v, i) => `${i ? 'L' : 'M'}${mid(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  return (
+    <>
+      <path d={`${line(view.stock)}L${mid(view.stock.length - 1)} ${y(0)}L${mid(0)} ${y(0)}Z`} fill={gradeColor(view.group)} opacity={0.14} />
+      {view.minStock > 0 && <line x1={0} x2={view.stock.length * dayW} y1={y(view.minStock)} y2={y(view.minStock)} stroke="#64748b" strokeWidth={1.5} strokeDasharray="6 4" />}
+      <WaitingMarks values={view.waiting} before={before?.waiting ?? null} y={y} dayW={dayW} />
+      {before && <path d={line(before.stock)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7} />}
+      <path d={line(view.stock)} fill="none" stroke={gradeColor(view.group)} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+    </>
+  );
+}
+
 /** Stock above the line, orders that wait for it below: one scale in tons. */
 export function StockChart(props: ChartProps) {
   const { result, view, before, lowest, axis: { dayW, from = 0 }, height } = props;
@@ -153,15 +188,6 @@ export function StockChart(props: ChartProps) {
   const most = Math.max(0, ...view.waiting, ...(before?.waiting ?? []));
   const bottom = most > 0 ? niceTop(most) : 0;
   const y = (tons: number) => HEAD + ((top - tons) / (top + bottom)) * (height - HEAD - FOOT);
-  const mid = (i: number) => (i + 0.5) * dayW;
-  const line = (values: number[]) => values.map((v, i) => `${i ? 'L' : 'M'}${mid(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
-  const w = columnWidth(dayW);
-  // only where something waited: elsewhere the line would lie on the axis
-  const steps = (values: number[]) => values.map((v, i) => {
-    if (v <= 0) return '';
-    const from = values[i - 1] > 0 ? 'L' : `M${i * dayW} ${y(0)}L`;
-    return `${from}${i * dayW} ${y(-v).toFixed(1)}H${(i + 1) * dayW}${values[i + 1] > 0 ? '' : `V${y(0)}`}`;
-  }).join('');
   // a side that takes less than a line of text has no number of its own
   const ticks = [top, 0, -bottom].filter((t, i, all) => all.indexOf(t) === i && (t === 0 || Math.abs(y(t) - y(0)) > 12));
   return (
@@ -180,13 +206,8 @@ export function StockChart(props: ChartProps) {
         </>
       )}
     >
-      <path d={`${line(view.stock)}L${mid(view.stock.length - 1)} ${y(0)}L${mid(0)} ${y(0)}Z`} fill={gradeColor(view.group)} opacity={0.14} />
-      {view.minStock > 0 && <line x1={0} x2={result.days.length * dayW} y1={y(view.minStock)} y2={y(view.minStock)} stroke="#64748b" strokeWidth={1.5} strokeDasharray="6 4" />}
-      {view.waiting.map((v, i) => (v > 0 ? <path key={i} d={column(mid(i) - w / 2, w, y(0), y(-v))} fill={LATE} /> : null))}
-      {before && <path d={line(before.stock)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" opacity={0.7} />}
-      <path d={line(view.stock)} fill="none" stroke={gradeColor(view.group)} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-      {before && most > 0 && <path d={steps(before.waiting)} fill="none" stroke={BEFORE} strokeWidth={1.5} strokeDasharray="4 3" />}
-      {lowest && <LowestMark x={mid(lowest.day)} y={y(lowest.tons)} left={from * dayW} width={result.days.length * dayW} text={`Lowest ${formatRounded(lowest.tons)} t, ${formatShortDay(result.days[lowest.day].iso)}`} />}
+      <StockMarks view={view} before={before} y={y} dayW={dayW} />
+      {lowest && <LowestMark x={(lowest.day + 0.5) * dayW} y={y(lowest.tons)} left={from * dayW} width={result.days.length * dayW} text={`Lowest ${formatRounded(lowest.tons)} t, ${formatShortDay(result.days[lowest.day].iso)}`} />}
     </DayFrame>
   );
 }

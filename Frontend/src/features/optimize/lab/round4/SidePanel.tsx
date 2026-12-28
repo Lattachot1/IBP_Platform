@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { CalendarDays, Lock, Minus, Pin, Plus, Trash2, X } from 'lucide-react';
+import { ArrowRightLeft, CalendarDays, LayoutList, Lock, Minus, Pin, Plus, Trash2, X } from 'lucide-react';
 
 import { HoverCard } from '@/components/ui/HoverCard';
 import { formatRounded, formatShortDay, plural, signed } from '@/lib/format';
@@ -13,9 +13,11 @@ import { CLEAN_DAYS, PAIRS, campaignStarts } from '../../manualPlan';
 import type { PlanSession } from '../../PlanSession';
 import { waitingSpan } from '../facts';
 import type { Pick } from '../pick';
+import { reactorsOf, twoProducts } from '../reactors';
 import { useFirstDay } from '../useChoices';
 import { cleaningOnShow } from '../useDayChoice';
 import { dates } from '../words';
+import { AllPanel } from './AllProducts';
 import { ChoiceColumns, ChoiceTip, DayGrid, DayWords, DearNote, H3, ProductChoices, isDear, usePanelTip } from './choices';
 import type { Tools } from './drags';
 import { lengthEdit, ownOf, productEdit, removeEdit } from './edits';
@@ -24,13 +26,19 @@ import type { Days } from './useDays';
 import { whyNot } from './useDays';
 import { usePress } from './usePress';
 
+/** From one product, run or cleaning to all of them. */
+const ToAll = ({ pick }: { pick: Pick }) => (
+  <button type="button" className="link float-right ml-3 mt-0.5 inline-flex items-center gap-1 text-[13px] font-medium" onClick={pick.selectAll}><LayoutList className="h-3.5 w-3.5" aria-hidden="true" />All products</button>
+);
+
 /** Name of the product with what its orders do, on a tint of its own color. */
-function ProductHead({ session, view, before }: { session: PlanSession; view: ProductView; before: ProductView | null }) {
+function ProductHead({ session, pick, view, before }: { session: PlanSession; pick: Pick; view: ProductView; before: ProductView | null }) {
   const { result } = session.plan!;
   const span = waitingSpan(view);
   const by = before ? Math.round(view.lateTons - before.lateTons) : 0;
   return (
     <header className="border-b border-slate-200 px-5 py-3.5" style={{ background: `color-mix(in srgb, ${gradeColor(view.group)} 16%, white)`, boxShadow: `inset 5px 0 0 ${gradeColor(view.group)}` }}>
+      <ToAll pick={pick} />
       <h2 className="text-lg font-semibold leading-6 text-slate-900">{dispOf(view.group, session.grades)}</h2>
       <p className="text-[13px] leading-5 text-slate-800">
         {view.orders.length === 0 ? 'No orders in this plan' : view.lateTons < 0.5 ? `All ${plural(view.orders.length, 'order')} on time` : (
@@ -118,6 +126,8 @@ function RunControls({ session, tools: { pick, planner, days: choice, lengths } 
   const firstDay = useFirstDay(session);
   const { hover, show, hide } = usePanelTip();
   const begun = start < firstDay;
+  /** its first day, and the first day of the run after it, may have two products */
+  const changes = [start, start + run.days].flatMap((day) => twoProducts(result, grades, day) ?? []);
   const { over, least, most, shown } = lengths;
 
   function resize(days: number, toward?: 1 | -1) {
@@ -145,6 +155,7 @@ function RunControls({ session, tools: { pick, planner, days: choice, lengths } 
           <div className={`text-center ${waiting ? 'animate-pulse motion-reduce:animate-none' : ''}`} role="status">
             <div className="text-2xl font-semibold tabular-nums leading-8 text-slate-900">{plural(lengths.hand.at ?? run.days, 'day')}</div>
             <div className="text-[13px] text-slate-700">{waiting ? 'Working it out' : `${dates(result, start, start + run.days - 1)}, ${formatRounded(campaignTons(draft, result)[index])} t`}</div>
+            {!waiting && <div className="text-[13px] text-slate-700">on {reactorsOf(result, start, start + run.days - 1)}</div>}
           </div>
           {step(1, 'One day longer', <Plus className="h-5 w-5" />)}
         </div>
@@ -156,6 +167,7 @@ function RunControls({ session, tools: { pick, planner, days: choice, lengths } 
           </div>
         )}
       </div>
+      {changes.length > 0 && <ul className="space-y-1 text-[13px] leading-[18px] text-slate-700">{changes.map((words) => <li key={words} className="flex gap-2"><ArrowRightLeft className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />{words}</li>)}</ul>}
       <SetByYou session={session} planner={planner} index={index} />
       {!over && (
         <>
@@ -198,7 +210,8 @@ function Cleaning({ session, pick, choice, grid, day, onDay }: { session: PlanSe
   return (
     <>
       <header className="border-b border-slate-200 bg-slate-100 px-5 py-3.5" style={{ boxShadow: 'inset 5px 0 0 #64748b' }}>
-        <h2 className="flex items-center gap-2 text-lg font-semibold leading-6 text-slate-900">Cleaning of {pair}</h2>
+        <ToAll pick={pick} />
+        <h2 className="text-lg font-semibold leading-6 text-slate-900">Cleaning of {pair}</h2>
         <p className="text-[13px] leading-5 text-slate-800">{dates(result, cleaning.from, cleaning.to)}, {plural(cleaning.to - cleaning.from + 1, 'day')}</p>
       </header>
       <div className="space-y-4 p-5">
@@ -232,10 +245,11 @@ export function SidePanel({ session, tools, grid = true, day, onDay, extra }: {
   const { result } = session.plan!;
   const { pick, days: choice } = tools;
   const base = beforeOf(session);
+  if (pick.overview) return <AllPanel session={session} pick={pick} extra={extra} />;
   if (pick.cleaning) return <Cleaning key={`${pick.cleaning.pair}${pick.cleaning.nth}`} session={session} pick={pick} choice={choice} grid={grid} day={day} onDay={onDay} />;
   return (
     <>
-      <ProductHead session={session} view={productView(result, pick.group)} before={base && productView(base, pick.group)} />
+      <ProductHead session={session} pick={pick} view={productView(result, pick.group)} before={base && productView(base, pick.group)} />
       <div className="space-y-4 p-5">
         <ItsRuns session={session} pick={pick} choice={choice} />
         {choice.open && <ChooseDay session={session} pick={pick} choice={choice} grid={grid} day={day} onDay={onDay} />}

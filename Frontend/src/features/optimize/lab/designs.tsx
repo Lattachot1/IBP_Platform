@@ -46,4 +46,6 @@ export const DESIGNS: Record<string, LabDesign> = {
   FC6: { Design: PlanPage, ownFrame: true },
   // the buttons are at hand on a tablet
   FC7: { Design: PlanPage, ownFrame: true },
+  // every product at once
+  FC8: { Design: PlanPage, ownFrame: true },
 };

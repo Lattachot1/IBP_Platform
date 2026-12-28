@@ -1,23 +1,31 @@
-import { formatShortDay, plural } from '@/lib/format';
+import { formatRounded, formatShortDay, plural } from '@/lib/format';
 
 import { reactorDays, type ReactorDay } from '../../designs/board';
 import type { Axis, ShowHover } from '../../designs/charts';
-import { CLEAN_DAYS, PAIRS } from '../../manualPlan';
+import { dispOf, gradeColor, gradeInk } from '../../grades';
+import { CLEAN_DAYS, PAIRS, campaignAt } from '../../manualPlan';
 import type { PlanSession } from '../../PlanSession';
 import { cleaningsOf } from '../facts';
 import { useToday, type Pick } from '../pick';
+import { bandsOf, reactorsOf } from '../reactors';
 import { dates } from '../words';
 import type { Carry } from './drags';
 import type { Days } from './useDays';
 
-export const ROW_H = 44;
+const ROW_H = 58;
 const FLOOR = ROW_H - 6;
+/** what the pair makes, over the line with its days of work */
+const BAND = { top: 4, height: 20 };
+/** the line at its limit */
+const CEILING = BAND.top + BAND.height + 6;
+/** a letter of a name in a band */
+const LETTER = 6.4;
 /** px a number needs beside the line */
 const TEXT_W = 26;
 
 /** Days of work since the last cleaning, as a line that rises to the limit; the number of the day under the pointer stands on it. */
 function Work({ days, dayW, limit, day, from }: { days: ReactorDay[]; dayW: number; limit: number; day: number | null; from: number }) {
-  const y = (used: number) => FLOOR - (used / limit) * (FLOOR - 7);
+  const y = (used: number) => FLOOR - (used / limit) * (FLOOR - CEILING);
   const width = days.length * dayW;
   const parts: { from: number; days: ReactorDay[] }[] = [];
   days.forEach((d, i) => {
@@ -27,7 +35,7 @@ function Work({ days, dayW, limit, day, from }: { days: ReactorDay[]; dayW: numb
     else parts.push({ from: i, days: [d] });
   });
   const label = (x: number, used: number, text: string, anchor: 'end' | 'middle') => (
-    <text x={x} y={y(used) < 20 ? y(used) + 15 : y(used) - 5} textAnchor={anchor} fontSize={11.5} fontWeight={600} fill="#0f172a" stroke="#ffffff" strokeWidth={3} strokeLinejoin="round" paintOrder="stroke">{text}</text>
+    <text x={x} y={y(used) < CEILING + 12 ? y(used) + 13 : y(used) - 4} textAnchor={anchor} fontSize={11.5} fontWeight={600} fill="#0f172a" stroke="#ffffff" strokeWidth={3} strokeLinejoin="round" paintOrder="stroke">{text}</text>
   );
   const at = day === null || days[day].status === 'clean' ? null : { x: (day + 0.5) * dayW, used: days[day].to };
   return (
@@ -46,7 +54,7 @@ function Work({ days, dayW, limit, day, from }: { days: ReactorDay[]; dayW: numb
           <g key={part.from}>
             <path d={`${line}V${FLOOR}H${left}Z`} fill="#64748b" opacity={0.14} />
             <path d={line} fill="none" stroke="#475569" strokeWidth={2} strokeLinejoin="round" />
-            {room > TEXT_W + 4 && !covered && label(right - 5, end, end === 0 ? 'stands by' : room > 130 ? `${plural(end, 'day')} of work` : `${end} d`, 'end')}
+            {end > 0 && room > TEXT_W + 4 && !covered && label(right - 5, end, room > 130 ? `${plural(end, 'day')} of work` : `${end} d`, 'end')}
           </g>
         );
       })}
@@ -55,7 +63,7 @@ function Work({ days, dayW, limit, day, from }: { days: ReactorDay[]; dayW: numb
   );
 }
 
-/** When each reactor pair works, for how many days, and when it is cleaned. Every cleaning can be dragged to another day. */
+/** What each reactor pair makes, for how many days it has worked, and when it is cleaned. Every cleaning can be dragged to another day. */
 export function ReactorRows({ session, pick, choice, carry: { take }, axis: { gutter, dayW, from = 0 }, day, aim, onHover, onLeave }: {
   session: PlanSession; pick: Pick; choice: Days; carry: Carry; axis: Axis;
   /** the day under the pointer */
@@ -64,8 +72,8 @@ export function ReactorRows({ session, pick, choice, carry: { take }, axis: { gu
   aim: number | null;
   onHover: ShowHover; onLeave: () => void;
 }) {
-  const { rules, origin } = session;
-  const { result } = session.plan!;
+  const { rules, origin, grades } = session;
+  const { draft, result } = session.plan!;
   const today = useToday(session);
   const cleanings = cleaningsOf({ result, origin, rules });
   const limit = rules?.max_age_days ?? 60;
@@ -73,6 +81,14 @@ export function ReactorRows({ session, pick, choice, carry: { take }, axis: { gu
   const count = result.days.length;
   const box = (first: number, last: number) => ({ left: (Math.max(first, from) - from) * dayW + 1, width: (last - Math.max(first, from) + 1) * dayW - 2 });
   const place = (first: number) => box(first, Math.min(count, first + length) - 1);
+  const dayAt = (event: { clientX: number; currentTarget: Element }) => Math.max(0, Math.min(count - 1, from + Math.floor((event.clientX - event.currentTarget.getBoundingClientRect().left) / dayW)));
+  const dayTip = (d: number, used: number) => (
+    <>
+      <div className="font-semibold text-slate-900">{formatShortDay(result.days[d].iso)}, on {reactorsOf(result, d, d)}</div>
+      {result.days[d].parts.map((part, i) => <div key={part.grade}>{i > 0 && 'then '}{formatRounded(part.tons)} t of {dispOf(part.grade, grades)}</div>)}
+      <div className="text-slate-700">{plural(used, 'day')} of work since the last cleaning, at most {limit}</div>
+    </>
+  );
   return (
     <div>
       {PAIRS.map((pair, p) => {
@@ -89,6 +105,28 @@ export function ReactorRows({ session, pick, choice, carry: { take }, axis: { gu
             </div>
             <div className="relative overflow-hidden" style={{ width: (count - from) * dayW }}>
               <Work days={days} dayW={dayW} limit={limit} day={day} from={from} />
+              <div
+                className="absolute inset-0"
+                onPointerMove={(event) => { const d = dayAt(event); if (days[d].status === 'prod') onHover(event, dayTip(d, days[d].to)); else onLeave(); }}
+                onPointerLeave={onLeave}
+                onClick={(event) => { const d = dayAt(event); if (days[d].status === 'prod') pick.selectRun(campaignAt(draft, d)); }}
+              >
+                {bandsOf(result, pair).map(({ grade, from: first, to }) => {
+                  if (to <= from) return null;
+                  const [left, width] = [(Math.max(first, from) - from) * dayW, (to - Math.max(first, from)) * dayW];
+                  const name = grade ? dispOf(grade, grades) : 'stands by';
+                  const strong = pick.all || grade === pick.group;
+                  return (
+                    <span
+                      key={first} role="img" aria-label={`${pair}: ${name}, ${dates(result, Math.floor(first), Math.ceil(to) - 1)}`}
+                      className={`absolute flex items-center overflow-hidden whitespace-nowrap rounded-[3px] px-1 text-[11px] leading-none ${grade ? 'font-semibold' : 'text-slate-700'}`}
+                      style={{ left: left + 0.75, width: width - 1.5, ...BAND, ...(grade ? { background: strong ? gradeColor(grade) : `color-mix(in srgb, ${gradeColor(grade)} 26%, white)`, color: strong ? gradeInk(grade) : '#0f172a' } : {}) }}
+                    >
+                      {width > name.length * LETTER + 9 && name}
+                    </span>
+                  );
+                })}
+              </div>
               {mine.map((c, nth) => {
                 if (c.to < from) return null;
                 const on = pick.cleaning?.pair === pair && pick.cleaning.nth === nth;

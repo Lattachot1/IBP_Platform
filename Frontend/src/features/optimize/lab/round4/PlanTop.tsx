@@ -13,6 +13,7 @@ import { dispOf, gradeColor } from '../../grades';
 import type { PlanSession } from '../../PlanSession';
 import { cleaningsOf, dayOfPlan, nextCleaning, nowAndNext, worstProducts, type RunFact } from '../facts';
 import type { Pick } from '../pick';
+import { reactorsOf } from '../reactors';
 import { changeWords, dates, ruleLines, type ChangeWords, type RuleLine } from '../words';
 import { FixIt, useFixes } from './FixIt';
 import { OutputTable } from './OutputTable';
@@ -27,7 +28,7 @@ const anchorOf = (element: Element): Anchor => {
 export const LABELS: Partial<Record<keyof PlanFigures, string>> = { lateTons: 'Late orders', production: 'Production', forecastShort: 'Forecast not produced', changeovers: 'Product changes', margin: 'Margin' };
 
 /** One of the things to know today; a click shows it on the plan. */
-function Fact({ label, mark, title, children, onClick }: { label: string; mark: string; title: string; children: ReactNode; onClick?: () => void }) {
+function Fact({ label, mark, title, note, children, onClick }: { label: string; mark: string; title: string; /** after the title, in smaller letters */ note?: string; children: ReactNode; onClick?: () => void }) {
   return (
     <button
       type="button"
@@ -38,7 +39,7 @@ function Fact({ label, mark, title, children, onClick }: { label: string; mark: 
       <span className={`h-11 w-1.5 shrink-0 rounded-full ${mark === 'cleaning' ? 'cleaning' : ''}`} style={mark === 'cleaning' ? undefined : { background: mark }} aria-hidden="true" />
       <span className="min-w-0">
         <span className="block text-xs leading-4 text-slate-700">{label}</span>
-        <span className="block truncate text-[15px] font-semibold leading-5 text-slate-900">{title}</span>
+        <span className="block truncate text-[15px] font-semibold leading-5 text-slate-900">{title}{note && <span className="text-[13px] font-normal text-slate-700"> {note}</span>}</span>
         <span className="block text-[13px] leading-[18px] text-slate-700 xl:truncate">{children}</span>
       </span>
     </button>
@@ -48,7 +49,9 @@ function Fact({ label, mark, title, children, onClick }: { label: string; mark: 
 /** The late orders of a product are under the plan. */
 const showOrders = () => window.requestAnimationFrame(() => document.querySelector('[aria-label="Orders of the product"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }));
 
-/** What the plant does now, what comes next, the next cleaning, and the product with the most late tons. */
+const onReactors = (names: string) => (names ? `on ${names}` : undefined);
+
+/** What the plant does now, and on which reactors, what comes next, the next cleaning, and the product with the most late tons. */
 function Today({ session, pick }: { session: PlanSession; pick: Pick }) {
   const { grades, origin, rules } = session;
   const { draft, result } = session.plan!;
@@ -58,7 +61,7 @@ function Today({ session, pick }: { session: PlanSession; pick: Pick }) {
   const cleaning = nextCleaning(cleanings, day);
   const [worst] = worstProducts(result, grades.map((g) => g.id));
   const run = (fact: RunFact | null, label: string, sub: (fact: RunFact) => string, none: string) => (fact
-    ? <Fact label={label} mark={gradeColor(fact.grade)} title={dispOf(fact.grade, grades)} onClick={() => pick.selectRun(fact.index)}>{sub(fact)}</Fact>
+    ? <Fact label={label} mark={gradeColor(fact.grade)} title={dispOf(fact.grade, grades)} note={onReactors(fact === now && day !== null ? reactorsOf(result, day, day) : reactorsOf(result, fact.from, fact.to))} onClick={() => pick.selectRun(fact.index)}>{sub(fact)}</Fact>
     : <Fact label={label} mark="#cbd5e1" title={none}>The plan ends here</Fact>);
   const until = (fact: RunFact) => `until ${dates(result, fact.to, fact.to)}, ${day === null ? plural(fact.to - fact.from + 1, 'day') : fact.to === day ? 'today is the last day' : `${plural(fact.to - day, 'more day')}`}`;
   return (

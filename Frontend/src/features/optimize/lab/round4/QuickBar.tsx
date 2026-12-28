@@ -42,7 +42,7 @@ export function useQuickBar({ pick }: Tools) {
   }, []);
   // the page may still settle on another run by itself
   useEffect(() => { if (!touched.current) setOpened(about); }, [about]);
-  return { shown: below && about !== opened && (pick.campaign !== null || !!pick.cleaning), close: () => setOpened(about) };
+  return { shown: below && !pick.overview && about !== opened && (pick.campaign !== null || !!pick.cleaning), close: () => setOpened(about) };
 }
 
 /** The most used buttons of the panel, at the lower edge of the screen as long as the panel is out of sight. */

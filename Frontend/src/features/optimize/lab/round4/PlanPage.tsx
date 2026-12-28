@@ -14,10 +14,10 @@ import { plural, signed, signedUsd } from '@/lib/format';
 
 import { DemandTab } from '../../details/DemandTab';
 import { OrdersTab } from '../../details/OrdersTab';
-import { DailyOutput, GroupRequirements } from '../../details/OutputTab';
+import { GroupRequirements } from '../../details/OutputTab';
 import { RulesTab } from '../../details/RulesTab';
 import { StockTab } from '../../details/StockTab';
-import { conflictDaysOf, sameCampaigns } from '../../manualPlan';
+import { sameCampaigns } from '../../manualPlan';
 import { PlanInputs } from '../../PlanInputs';
 import type { PlanSession } from '../../PlanSession';
 import { usePlanTitle, useUndoKeys } from '../LabFrame';
@@ -25,6 +25,7 @@ import type { Pick } from '../pick';
 import { Calendar } from './Calendar';
 import { List } from './List';
 import { NoticeBar } from './NoticeBar';
+import { OutputByDay } from './OutputByDay';
 import { PlanTop } from './PlanTop';
 import { PrintSheet } from './PrintSheet';
 import { QuickBar, useQuickBar } from './QuickBar';
@@ -55,7 +56,7 @@ type Detail = 'orders' | 'stock' | 'demand' | 'output' | 'rules';
 
 /** Everything of the plan in tables, for whoever wants to look something up. */
 function Details({ session }: { session: PlanSession }) {
-  const { grades, productNames } = session;
+  const { grades } = session;
   const { result } = session.plan!;
   const { byShipTo } = useLanes();
   const { planning } = result;
@@ -78,7 +79,7 @@ function Details({ session }: { session: PlanSession }) {
       {tab === 'output' && (
         <div className="space-y-4">
           <GroupRequirements result={result} grades={grades} />
-          <DailyOutput result={result} names={productNames} conflictDays={conflictDaysOf(result)} />
+          <OutputByDay session={session} />
         </div>
       )}
       {tab === 'rules' && <RulesTab result={result} />}

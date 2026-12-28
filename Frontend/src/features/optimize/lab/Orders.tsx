@@ -9,8 +9,8 @@ import { dispOf } from '../grades';
 import type { PlanSession } from '../PlanSession';
 import { lateness } from './words';
 
-/** The orders of a product that are late, or that the changes moved; all of them on a click. */
-export function Orders({ session, group, most = 6, wide = false }: { session: PlanSession; group: string; most?: number; wide?: boolean }) {
+/** The orders of a product, or of every product, that are late, or that the changes moved; all of them on a click. */
+export function Orders({ session, group, most = 6, wide = false }: { session: PlanSession; group: string | null; most?: number; wide?: boolean }) {
   const { productNames, plan } = session;
   const [all, setAll] = useState(false);
   const base = beforeOf(session);
@@ -23,11 +23,11 @@ export function Orders({ session, group, most = 6, wide = false }: { session: Pl
     ...moves.map((m) => ({ order: m.order, was: m.before && lateness(m.before), tone: m.verdict === 'better' ? 'text-emerald-700' : 'text-rose-700' })),
     ...late.map((order) => ({ order, was: null, tone: 'text-rose-700' })),
   ];
-  const name = dispOf(group, session.grades);
+  const of = group === null ? '' : ` of ${dispOf(group, session.grades)}`;
   return (
     <div>
       <h3 className="text-[13px] font-semibold text-slate-900">
-        {moves.length ? `${plural(moves.length, 'order')} of ${name} changed by you${late.length ? `, ${late.length} more late` : ''}` : late.length ? `${plural(late.length, 'late order')} of ${name}` : `Every order of ${name} is on time`}
+        {moves.length ? `${plural(moves.length, 'order')}${of} changed by you${late.length ? `, ${late.length} more late` : ''}` : late.length ? `${plural(late.length, 'late order')}${of}` : `Every order${of} is on time`}
       </h3>
       <ul className={`mt-1 text-[13px] ${wide ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] gap-x-8' : ''}`}>
         {(all ? rows : rows.slice(0, most)).map(({ order, was, tone }) => (
