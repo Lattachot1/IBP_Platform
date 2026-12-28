@@ -36,6 +36,9 @@ const WEEK_H = 90;
 /** below this a day has no room for words */
 const NARROW_DAY = 72;
 
+/** a letter of the words on a bar, in px */
+const LETTER = 6.4;
+
 interface Piece {
   key: number;
   from: number;
@@ -294,10 +297,18 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
                   const share = piece.first && !inHand && piece.key > 0 ? firstShare(result.days[start].parts) : null;
                   const shared = share === null ? 0 : ((narrow ? Math.min(share, 0.4) : share) / piece.days) * 100;
                   const other = shared ? draft.campaigns[piece.key - 1].grade : '';
+                  // the first part on show has the words, as many as there is room for
+                  const leads = piece.from === Math.max(start, shown[0], 0);
+                  const amount = inHand ? '' : `${formatRounded(tons[piece.key])} t`;
+                  const room = (piece.days - (shared / 100) * piece.days) * (gridWidth / 7) - (set ? 40 : 24);
+                  const words = [
+                    ...(leads && !inHand ? [`, ${plural(days, 'day')}, ${amount} on ${reactorsOf(result, start, end - 1)}`, `, ${plural(days, 'day')}, ${amount}`, `, ${amount}`] : []),
+                    ...(leads && inHand ? [`, ${plural(days, 'day')}`] : []),
+                  ].find((text) => (dispOf(grade, grades).length + text.length) * LETTER <= room) ?? '';
                   return (
                     <div
                       key={`r${piece.key}`} role="button" tabIndex={piece.first && !choosing ? 0 : -1} aria-pressed={on}
-                      aria-label={`${dispOf(grade, grades)}, ${dates(result, start, end - 1)}, ${plural(days, 'day')}${set ? ', set by you' : ''}`}
+                      aria-label={`${dispOf(grade, grades)}, ${dates(result, start, end - 1)}, ${plural(days, 'day')}${inHand ? '' : `, ${amount}`}${set ? ', set by you' : ''}`}
                       className={`bar ${on ? 'is-on' : ''} ${inHand?.index === piece.key ? `is-held ${inHand.waiting ? 'animate-pulse motion-reduce:animate-none' : ''}` : ''} ${choosing ? 'pointer-events-none' : ''}`}
                       style={{
                         ...placed(piece, week), top: 23, height: choosing ? 14 : 25, color: strong && !over ? gradeInk(grade) : '#0f172a',
@@ -323,7 +334,7 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
                       onPointerLeave={hide}
                     >
                       {shared > 0 && <span className="pointer-events-none absolute inset-y-0 -left-1 border-r-2 border-white" style={{ width: `calc(${shared}% + 4px)`, background: pick.all || other === pick.group ? gradeColor(other) : `color-mix(in srgb, ${gradeColor(other)} 40%, white)` }} />}
-                      <span className={`pointer-events-none block truncate px-2 text-xs font-semibold ${choosing ? 'text-[11px] leading-[14px]' : 'leading-[25px]'}`} style={shared ? { marginLeft: `${shared}%` } : undefined}>{dispOf(grade, grades)}{piece.first && piece.days > (narrow ? 2 : 1) ? `, ${plural(days, 'day')}` : ''}{piece.first && !narrow && piece.days > 2 && !inHand && ` on ${reactorsOf(result, start, end - 1)}`}{set && piece.first && <Pin className="mb-0.5 ml-1 inline h-3 w-3" fill="currentColor" aria-hidden="true" />}</span>
+                      <span className={`pointer-events-none block truncate px-2 text-xs font-semibold ${choosing ? 'text-[11px] leading-[14px]' : 'leading-[25px]'}`} style={shared ? { marginLeft: `${shared}%` } : undefined}>{dispOf(grade, grades)}{words}{set && piece.first && <Pin className="mb-0.5 ml-1 inline h-3 w-3" fill="currentColor" aria-hidden="true" />}</span>
                       {piece.last && piece.key < draft.campaigns.length - 1 && end >= firstDay && !choosing && <span className="bar-end" title="Pull to change the length" onPointerDown={(event) => stretchRun(event, piece.key)} />}
                     </div>
                   );

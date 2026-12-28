@@ -30,7 +30,7 @@ import '../lab.css';
 
 const NARROWEST_DAY = 11;
 const GUTTER = 68;
-const LANE_H = 80;
+const LANE_H = 92;
 /** the plan before the changes, under the lane */
 const WAS_H = 7;
 /** the product that is still made on the first day of a run, in the corner of it */
@@ -39,6 +39,12 @@ const LEAST_TAB = 10;
 const LETTER = 7.8;
 /** and one of the small letters that a short run takes to keep its name flat */
 const SMALL_LETTER = 6.7;
+/** a digit of the tons */
+const DIGIT = 6;
+/** '1,234 t' in small letters, in px: the comma, the space and the t are narrow */
+const widthOf = (amount: string) => Array.from(amount).reduce((sum, c) => sum + (/\d/.test(c) ? DIGIT : 3.4), 0);
+/** what a narrow run has over its upright words: its days */
+const UPRIGHT_HEAD = 20;
 
 /** The plan on one line from this week on, the charts of the chosen product, or of all of them, on the same days under it, and its controls beside it. */
 export function Timeline({ session, tools }: { session: PlanSession; tools: Tools }) {
@@ -109,6 +115,12 @@ export function Timeline({ session, tools }: { session: PlanSession; tools: Tool
     const period = dates(result, starts[i], end - 1);
     const tight = w < name.length * LETTER + 16;
     const upright = w < name.length * SMALL_LETTER + 9;
+    const amount = inHand ? '' : `${formatRounded(tons[i])} t`;
+    // a narrow run has its tons under its days, and a very narrow one beside its name
+    const amountFits = amount !== '' && w >= widthOf(amount) + 5;
+    const pinOnTop = set && upright && w >= 30;
+    const upLeft = LANE_H - UPRIGHT_HEAD - (set && !pinOnTop ? 16 : 0);
+    const amountUp = amount !== '' && !amountFits && upLeft >= (name.length + 1) * DIGIT + widthOf(amount);
     // the days that are over are paler
     const over = today === null ? 0 : Math.max(0, Math.min(1, (x(today) - left) / (right - left)));
     const color = shown ? gradeColor(run.grade) : `color-mix(in srgb, ${gradeColor(run.grade)} 26%, white)`;
@@ -116,7 +128,7 @@ export function Timeline({ session, tools }: { session: PlanSession; tools: Tool
     return (
       <div
         key={i} role="button" tabIndex={0} aria-pressed={on}
-        aria-label={`${name}, ${period}, ${plural(run.days, 'day')}${breaks ? ', breaks a plant rule' : ''}${set ? ', set by you' : ''}`}
+        aria-label={`${name}, ${period}, ${plural(run.days, 'day')}${inHand ? '' : `, ${amount}`}${breaks ? ', breaks a plant rule' : ''}${set ? ', set by you' : ''}`}
         className={`run ${on ? 'is-on' : ''} ${mine ? 'is-held' : ''} ${mine && inHand!.waiting ? 'animate-pulse motion-reduce:animate-none' : ''} ${breaks ? 'is-broken' : ''} ${choice.open && !on ? 'opacity-60' : ''}`}
         style={{
           left: left + 1, width: w, background: over > 0 ? `linear-gradient(90deg, ${pale} ${over * 100}%, ${color} ${over * 100}%)` : color,
@@ -140,22 +152,23 @@ export function Timeline({ session, tools }: { session: PlanSession; tools: Tool
         onPointerLeave={hide}
       >
         {upright ? (
-          <span className={`pointer-events-none flex h-full flex-col items-center overflow-hidden pt-1 ${set ? 'pb-4' : ''} ${w < 18 || set ? 'text-[11px]' : 'text-xs'}`}>
-            <span className="whitespace-nowrap font-medium tabular-nums leading-[14px]">{run.days}{w >= 28 ? ' d' : ''}</span>
-            <span className="upright min-h-0 flex-1 font-semibold leading-none">{name}</span>
+          <span className={`pointer-events-none flex h-full flex-col items-center overflow-hidden pt-1 ${set && !pinOnTop ? 'pb-4' : ''} ${w < 18 || amountUp || upLeft - 14 < name.length * SMALL_LETTER ? 'text-[11px]' : 'text-xs'}`}>
+            <span className="whitespace-nowrap font-medium tabular-nums leading-[14px]">{run.days}{w >= 28 ? ' d' : ''}{pinOnTop && <Pin className="mb-0.5 ml-0.5 inline h-2.5 w-2.5" fill="currentColor" aria-hidden="true" />}</span>
+            {amountFits && <span className="whitespace-nowrap text-[11px] tabular-nums leading-[14px]">{amount}</span>}
+            <span className="upright min-h-0 flex-1 font-semibold leading-none">{name}{amountUp && <span className="font-medium tabular-nums"> {amount}</span>}</span>
           </span>
         ) : (
           <span className={`pointer-events-none flex h-full flex-col justify-center overflow-hidden whitespace-nowrap leading-[18px] ${tight ? 'pl-1' : 'pl-2.5 pr-1'}`}>
             <span className={`font-semibold ${tight ? 'text-[11px]' : 'text-[13px]'}`}>{name}</span>
             <span className="text-xs tabular-nums">{tight ? `${run.days} d` : plural(run.days, 'day')}</span>
-            {w >= 74 && !inHand && <span className="text-xs tabular-nums">{formatRounded(tons[i])} t</span>}
+            {amountFits && <span className="text-xs tabular-nums">{amount}</span>}
           </span>
         )}
         {shared !== null && i > 0 && dayW >= 14 && (
-          <span className="pointer-events-none absolute bottom-0 left-0 h-[18px] rounded-tr-[5px] border-r-2 border-t-2 border-white" style={{ width: Math.max(LEAST_TAB, shared * dayW), marginLeft: w < 18 ? -2 : -4, background: pick.all || draft.campaigns[i - 1].grade === view.group ? gradeColor(draft.campaigns[i - 1].grade) : `color-mix(in srgb, ${gradeColor(draft.campaigns[i - 1].grade)} 60%, white)` }} />
+          <span className="pointer-events-none absolute bottom-0 left-0 h-4 rounded-tr-[5px] border-r-2 border-t-2 border-white" style={{ width: Math.max(LEAST_TAB, shared * dayW), marginLeft: w < 18 ? -2 : -4, background: pick.all || draft.campaigns[i - 1].grade === view.group ? gradeColor(draft.campaigns[i - 1].grade) : `color-mix(in srgb, ${gradeColor(draft.campaigns[i - 1].grade)} 60%, white)` }} />
         )}
         {i < draft.campaigns.length - 1 && end >= firstDay && <span className="grip right-0" style={w < 60 ? { width: 7 } : undefined} onPointerDown={(event) => pullEnd(event, i)} />}
-        {set && <Pin className={`pointer-events-none absolute ${w < 60 ? 'inset-x-0 bottom-0.5 mx-auto' : 'bottom-1.5 right-3'} h-3 w-3`} fill="currentColor" aria-hidden="true" />}
+        {set && !pinOnTop && <Pin className={`pointer-events-none absolute ${w < 60 ? 'inset-x-0 bottom-0.5 mx-auto' : 'bottom-1.5 right-3'} h-3 w-3`} fill="currentColor" aria-hidden="true" />}
       </div>
     );
   });

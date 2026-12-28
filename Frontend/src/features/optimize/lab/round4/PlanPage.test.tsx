@@ -35,6 +35,16 @@ function threeRuns() {
 }
 
 describe.each(['timeline', 'calendar'] as const)('the %s', (view) => {
+  it('says how many tons a run makes, also a short one', async () => {
+    const campaigns = [{ grade: 'BR150', days: 5 }, { grade: 'VCR412', days: 2 }, { grade: 'BR150', days: 13 }];
+    answer({ '/api/v1/plans/current': () => ({ plan: { ...savedPlan, draft: { campaigns, cleanings: [], pair_plan: [] } }, result: planResult([order()], {}, campaigns), problem: null }) });
+    await open(view);
+    // 80 t on the day it takes over, 230 t, and 100 t on the day it hands over
+    const short = run(/^VCR-412, 15 to 16 Dec, 2 days, 410 t$/);
+    expect(short.textContent).toContain('410 t');
+    expect(run(/^BR150, 10 to 14 Dec, 5 days, 1,250 t$/).textContent).toContain('1,250 t');
+  });
+
   it('keeps what was set when something else changes, and lets go of it', async () => {
     answer({ '/api/v1/plans/current': threeRuns });
     await open(view);
