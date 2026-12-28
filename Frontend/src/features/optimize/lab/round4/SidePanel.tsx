@@ -16,10 +16,10 @@ import type { Pick } from '../pick';
 import { useFirstDay } from '../useChoices';
 import { cleaningOnShow } from '../useDayChoice';
 import { dates } from '../words';
-import { ChoiceColumns, ChoiceTip, DayGrid, DayWords, DearNote, H3, ProductChoices, isDear, useAsk, usePanelTip } from './choices';
+import { ChoiceColumns, ChoiceTip, DayGrid, DayWords, DearNote, H3, ProductChoices, isDear, usePanelTip } from './choices';
 import type { Tools } from './drags';
 import { lengthEdit, ownOf, productEdit, removeEdit } from './edits';
-import { setWords } from './held';
+import { isForCleaning, setWords } from './held';
 import type { Days } from './useDays';
 import { whyNot } from './useDays';
 import { usePress } from './usePress';
@@ -84,7 +84,7 @@ function ChooseDay({ session, pick, choice, grid, day, onDay }: {
       {grid && <DayGrid session={session} pick={pick} choice={choice} onDay={onDay} />}
       {/* always as high, whatever a day has to say */}
       <div className={`min-h-[124px] ${grid ? 'mt-2.5' : ''}`}><DayWords session={session} choice={choice} day={day} hint={grid ? '' : 'Click a day in the calendar.'} /></div>
-      {choice.days.some((d) => d !== choice.now && !choice.already(d) && isDear(session, choice.editOf(d), choice.outcome(d))) && <DearNote on="the day" />}
+      {choice.days.some((d) => d !== choice.now && !choice.already(d) && isDear(session, choice.editOf(d), choice.outcome(d))) && <DearNote />}
     </div>
   );
 }
@@ -96,7 +96,11 @@ function SetByYou({ session, planner, index }: { session: PlanSession; planner: 
   return (
     <p className="flex items-start gap-2 rounded-lg bg-ube-100 px-3 py-2 text-[13px] leading-[18px] text-slate-800">
       <Pin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ube-700" aria-hidden="true" />
-      <span className="flex-1">You set {own.map((run) => setWords(session.plan!.result, run)).join(' and ')}. Later changes keep that.</span>
+      <span className="flex-1">
+        {own.some(isForCleaning)
+          ? `It ends on ${formatShortDay(session.plan!.result.days[own.find(isForCleaning)!.last].iso)} because you moved the cleaning.`
+          : `You set ${own.map((run) => setWords(session.plan!.result, run)).join(' and ')}.`} Later changes keep that.
+      </span>
       <button type="button" className="link shrink-0 font-medium" title="Later changes may move or shorten this run again" onClick={() => planner.release(own)}>Let go</button>
     </p>
   );
@@ -115,12 +119,11 @@ function RunControls({ session, tools: { pick, planner, days: choice, lengths } 
   const { hover, show, hide } = usePanelTip();
   const begun = start < firstDay;
   const { over, least, most, shown } = lengths;
-  const ask = useAsk(session, pick);
 
   function resize(days: number, toward?: 1 | -1) {
     hide();
     const outcome = lengths.outcome(days);
-    if (toward || outcome?.plan) ask(plural(days, 'day'), lengths.editOf(days), outcome, () => lengths.hand.drop(days, { toward }));
+    if (toward || outcome?.plan) lengths.hand.drop(days, { toward });
     else pick.say({ text: `${name} cannot run ${plural(days, 'day')} here. ${whyNot(session, outcome!)}`, action: { label: `Use ${plural(days, 'day')} anyway`, run: () => planner.force(lengthEdit(planner.ground, index, days)) } });
   }
   const { waiting: pressed, press } = usePress<number>(session, `length ${index}`, lengths.outcome, (days) => resize(days));

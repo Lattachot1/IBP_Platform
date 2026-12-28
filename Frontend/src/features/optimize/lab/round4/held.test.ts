@@ -4,7 +4,7 @@ import type { HeldRun } from '@/features/plans/api';
 import { planResult } from '@/features/plans/testPlans';
 
 import type { Campaign } from '../../manualPlan';
-import { followed, heldIn, hold, isKept, setWords, undoneWords } from './held';
+import { followed, heldIn, hold, isForCleaning, isKept, setWords, undoneWords } from './held';
 
 const plan = (...runs: [string, number][]): Campaign[] => runs.map(([grade, days]) => ({ grade, days }));
 const now = plan(['BR150', 7], ['BR150B', 5], ['BR150', 9], ['BR150B', 4]);
@@ -45,6 +45,9 @@ describe('in words', () => {
     expect(setWords(result, set(7, 11, { start: true, least: true }))).toBe('a start on 17 Dec and at least 5 days');
     expect(setWords(result, set(7, 11, { least: true, most: true }))).toBe('5 days');
     expect(setWords(result, set(7, 11, { there: true }))).toBe('the days 17 to 21 Dec');
+    // the run before a cleaning that was moved: nobody has set its days
+    expect(isForCleaning(set(7, 11, { start: true, least: true, most: true }))).toBe(true);
+    expect(isForCleaning(set(7, 11, { start: true, least: true }))).toBe(false);
   });
   it('says what a change would take back', () => {
     expect(undoneWords(result, plan(['BR150', 7], ['BR150B', 3], ['BR150', 10]), set(7, 11, { least: true }), grades)).toBe('BR150B runs 3 days, you had set 5');

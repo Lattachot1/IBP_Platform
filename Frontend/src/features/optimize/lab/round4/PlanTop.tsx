@@ -5,7 +5,7 @@ import { Delta } from '@/components/ui/Delta';
 import { FIGURES, compareFigure, figuresOf, type PlanFigures } from '@/features/plans/figures';
 import type { Economics } from '@/features/prices/api';
 import { todayIso } from '@/lib/dates';
-import { formatRounded, plural } from '@/lib/format';
+import { formatRounded, plural, signedUsd } from '@/lib/format';
 
 import { Layer, type Anchor } from '../../designs/Layer';
 import { beforeOf } from '../../designs/parts';
@@ -83,6 +83,15 @@ function Today({ session, pick }: { session: PlanSession; pick: Pick }) {
 }
 
 const MOST_LINES = 3;
+/** a margin that differs by less is the same */
+const SMALL_USD = 1000;
+
+/** A change of the margin too small to call better or worse: without it, the last change alone would seem to be the whole story. */
+function SmallMargin({ before, after }: { before: PlanFigures; after: PlanFigures }) {
+  const change = (after.margin ?? 0) - (before.margin ?? 0);
+  if (before.margin === null || Math.abs(change) < SMALL_USD) return null;
+  return <span className="text-xs tabular-nums text-slate-700">{signedUsd(change)}</span>;
+}
 
 /** One column of the receipt: three lines, or two and a link to the rest. */
 function Column({ title, tone = 'text-slate-900', action, lines, more, onMore }: {
@@ -178,7 +187,7 @@ export function PlanTop({ session, pick, planner, economics, children }: { sessi
                   </button>
                 ) : <span className="text-lg font-semibold tabular-nums leading-7 text-slate-900">{f.format(now[f.key]!)}</span>}
               </dd>
-              <dd className="h-4 leading-4">{then && compareFigure(f, then, now)?.verdict !== 'same' && <Delta figure={f.key} before={then} after={now} />}</dd>
+              <dd className="h-4 leading-4">{then && (compareFigure(f, then, now)?.verdict !== 'same' ? <Delta figure={f.key} before={then} after={now} /> : f.key === 'margin' && <SmallMargin before={then} after={now} />)}</dd>
             </div>
           ))}
         </dl>

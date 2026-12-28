@@ -71,7 +71,7 @@ export function Calendar({ session, tools }: { session: PlanSession; tools: Tool
   const today = useToday(session);
   const firstDay = useFirstDay(session);
   const coarse = useCoarse();
-  const { waiting, press } = usePressDay(session, pick, choice);
+  const { waiting, press } = usePressDay(session, choice);
   const { hover, show, hide } = useHover();
   const tip = usePanelTip();
   const [charts, room] = useWidth<HTMLDivElement>(400);

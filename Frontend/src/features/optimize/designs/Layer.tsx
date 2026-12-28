@@ -50,6 +50,19 @@ export function Layer({ anchor, name, label, width, head, children, onClose, onK
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name, moved]);
 
+  // a card that grows, because something in it was still being worked out, stays on the screen
+  useEffect(() => {
+    if (moved || !card.current || typeof ResizeObserver === 'undefined') return;
+    const box = card.current;
+    const watch = new ResizeObserver(() => {
+      const { offsetTop: top, offsetHeight: h } = box;
+      const lowest = window.innerHeight - EDGE - h;
+      if (top < EDGE || top > lowest) setPlace((now) => now && { left: now.left, top: Math.max(EDGE, top < EDGE ? EDGE : lowest) });
+    });
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [moved]);
+
   // the arrow keys work on what the card is about
   useEffect(() => card.current?.focus({ preventScroll: true }), [name]);
   useEffect(() => {

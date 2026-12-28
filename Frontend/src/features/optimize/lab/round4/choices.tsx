@@ -15,7 +15,7 @@ import type { Outcome } from '../useChoices';
 import { differences, onTimeWords } from '../words';
 import type { Edit } from './edits';
 import { whyNot, type Days } from './useDays';
-import { needsAnswer, otherLosses, undoneBy, useOutcomes, type Planner } from './usePlanner';
+import { needsAnswer, undoneBy, useOutcomes, type Planner } from './usePlanner';
 import { usePress } from './usePress';
 
 const BETTER = '#0052a3';
@@ -56,20 +56,8 @@ const names = (list: string[]) => (list.length < 2 ? list.join('') : `${list.sli
 
 export const moreOrFewer = (n: number) => (n === 0 ? 'as many as now' : `${Math.abs(n)} ${n > 0 ? 'more' : 'fewer'} than now`);
 
-/** What a choice costs beside the orders: something the planner has set goes back, or another run goes away or gets a good deal shorter. */
-const alsoCosts = (session: PlanSession, edit: Edit, outcome: Outcome | undefined): string[] =>
-  (outcome?.plan ? [...undoneBy(session, edit, outcome.plan), ...otherLosses(session, edit, outcome.plan).map((loss) => loss.text)] : []);
-export const isDear = (session: PlanSession, edit: Edit, outcome: Outcome | undefined) => alsoCosts(session, edit, outcome).length > 0;
-
-/** A finger cannot point at a choice first: one that costs more than its number says asks before it is done. What needs an answer from everybody has a question of its own. */
-export function useAsk(session: PlanSession, pick: Pick) {
-  const coarse = useCoarse();
-  return (name: string, edit: Edit, outcome: Outcome | undefined, run: () => void) => {
-    const costs = coarse && outcome?.plan && !needsAnswer(session, edit, outcome.plan) ? alsoCosts(session, edit, outcome) : [];
-    if (costs.length) pick.say({ text: `${name}: ${onTimeWords(outcome!.onTime)}. ${costs.join('. ')}.`, action: { label: 'Do it', run }, stays: true });
-    else run();
-  };
-}
+/** Does a choice cost more than its number says? */
+export const isDear = (session: PlanSession, edit: Edit, outcome: Outcome | undefined) => !!outcome?.plan && needsAnswer(session, edit, outcome.plan);
 
 export const DearMark = ({ className = 'h-3 w-3' }: { className?: string }) => <AlertTriangle className={`inline shrink-0 text-amber-700 ${className}`} strokeWidth={2.5} aria-hidden="true" />;
 
@@ -81,8 +69,8 @@ export function choiceLabel(name: string, outcome: Outcome | undefined, dear = f
 }
 
 /** What the mark on a choice means, where one is marked. */
-export const DearNote = ({ on = 'it' }: { on?: string }) => (
-  <p className="mt-1.5 flex gap-1.5 text-xs leading-4 text-slate-700"><DearMark className="mt-0.5 h-3.5 w-3.5" /><span>Another run goes away or loses 2 days or more. {useCoarse() ? 'Tap' : 'Point at'} {on} to see which.</span></p>
+export const DearNote = () => (
+  <p className="mt-1.5 flex gap-1.5 text-xs leading-4 text-slate-700"><DearMark className="mt-0.5 h-3.5 w-3.5" /><span>Another run goes away, or one that is not beside it loses 2 days or more. You are asked first.</span></p>
 );
 
 /** What a choice leads to, for the card at the pointer: its orders, and everything else that changes with it. */
@@ -169,10 +157,9 @@ export function ProductChoices({ session, pick, planner, title, options, onHover
 }) {
   const { grades } = session;
   const outcomes = useOutcomes(session, options);
-  const ask = useAsk(session, pick);
   const { waiting, press } = usePress<string>(session, title, (id) => outcomes[id], (id) => {
     const [name, edit, outcome] = [dispOf(id, grades), options[id], outcomes[id]!];
-    if (outcome.plan) ask(name, edit, outcome, () => planner.take(edit, outcome.plan!));
+    if (outcome.plan) planner.take(edit, outcome.plan);
     else pick.say({ text: `${name} is not possible here. ${whyNot(session, outcome)}`, action: { label: `Use ${name} anyway`, run: () => planner.force(edit) } });
   });
   return (
@@ -237,11 +224,8 @@ export function DayWords({ session, choice, day, hint }: { session: PlanSession;
 }
 
 /** Pressing one of the days to choose from. */
-export function usePressDay(session: PlanSession, pick: Pick, choice: Days) {
-  const ask = useAsk(session, pick);
-  return usePress<number>(session, `${choice.what} ${choice.title} ${choice.now}`, choice.outcome, (day) =>
-    ask(formatShortDay(session.plan!.result.days[day].iso), choice.editOf(day), choice.outcome(day), () => choice.choose(day)));
-}
+export const usePressDay = (session: PlanSession, choice: Days) =>
+  usePress<number>(session, `${choice.what} ${choice.title} ${choice.now}`, choice.outcome, (day) => { choice.choose(day); });
 
 /** The days to choose from, as a small calendar: a number for each day, and the product that is made on it now. */
 export function DayGrid({ session, pick, choice, onDay }: {
@@ -254,7 +238,7 @@ export function DayGrid({ session, pick, choice, onDay }: {
   const monday = daysBetween(result.start_date, mondayOf(result.days[first].iso));
   const weeks = Array.from({ length: Math.ceil((last - monday + 1) / 7) }, (_, w) => monday + w * 7);
   const most = mostOf(choice);
-  const { waiting, press } = usePressDay(session, pick, choice);
+  const { waiting, press } = usePressDay(session, choice);
   return (
     <div>
       <div className="grid grid-cols-7 text-center text-xs leading-5 text-slate-600" aria-hidden="true">{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <span key={d}>{d}</span>)}</div>
@@ -282,7 +266,7 @@ export function DayGrid({ session, pick, choice, onDay }: {
             >
               <span className={`block pt-0.5 text-xs leading-[14px] ${impossible ? 'text-slate-500' : 'text-slate-700'}`}>{date}</span>
               <span className={`block text-[13px] leading-4 tabular-nums ${still || impossible ? 'text-slate-600' : 'font-semibold text-slate-900'}`}>
-                {now ? 'now' : already ? '' : !outcome ? <Waiting className="h-2.5 w-4" /> : impossible ? 'no' : signed(outcome.onTime)}
+                {now ? 'now' : already ? 'made' : !outcome ? <Waiting className="h-2.5 w-4" /> : impossible ? 'no' : signed(outcome.onTime)}
               </span>
               {dear && <span className="absolute right-px top-px leading-[10px]"><DearMark className="h-2.5 w-2.5" /></span>}
               <span className="absolute inset-x-0 bottom-0 h-1" style={{ background: gradeColor(made) }} aria-hidden="true" />

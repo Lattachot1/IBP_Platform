@@ -41,7 +41,8 @@ export function usePlanner(session: PlanSession, pick: Pick) {
     hold(origin!.request, campaigns, [...stay, ...(set && isKept(campaigns, set) ? [set] : set && !set.there ? [{ ...set, start: false }] : [])].map((run) => followed(campaigns, run)));
     return others.filter((run) => !stay.includes(run)).map((run) => undoneWords(plan!.result, campaigns, run, grades));
   }
-  const tell = (undone: string[]) => { if (undone.length) pick.say({ text: `${undone.join('. ')}.`, action: { label: 'Undo', run: () => session.editor.jump('undo') } }); };
+  const back = { label: 'Undo', run: () => session.editor.jump('undo') };
+  const tell = (undone: string[]) => { if (undone.length) pick.say({ text: `${undone.join('. ')}.`, action: back }); };
 
   const leave = useCallback(() => setWaiting(null), []);
   return {
@@ -50,7 +51,7 @@ export function usePlanner(session: PlanSession, pick: Pick) {
     /** the change that waits for an answer; another plan on screen, and the question is over */
     asked: waiting && waiting.on === plan?.draft ? waiting : null,
     leave,
-    /** Go on with the plan a change leads to. One that costs a run is asked about first, unless the planner is `sure`. Is it done? */
+    /** Go on with the plan a change leads to. One that costs other runs something is asked about first, unless the planner is `sure`. Is it done? */
     take(edit: Edit, to: ReadyPlan, sure = false): boolean {
       if (!sure && needsAnswer(session, edit, to)) {
         setWaiting({ edit, to, on: plan!.draft });
@@ -62,7 +63,7 @@ export function usePlanner(session: PlanSession, pick: Pick) {
       pick.take(to, edit.grade, edit.day);
       // far down the page nobody sees what the change did
       if (undone.length || window.scrollY <= FIGURES_GONE) tell(undone);
-      else pick.say({ text: `Done: ${onTimeWords(more)}.`, action: { label: 'Undo', run: () => session.editor.jump('undo') } });
+      else pick.say({ text: `Done: ${onTimeWords(more)}.`, action: back });
       return true;
     },
     /** The change as it is, even when it breaks a plant rule. */
@@ -102,38 +103,35 @@ export function undoneBy(session: PlanSession, edit: Edit, to: ReadyPlan): strin
 
 /** From so many days on, a run that gets shorter is worth a warning. */
 const MANY_DAYS = 2;
-const seen = new WeakMap<ReadyPlan, Loss[]>();
+const seen = new WeakMap<ReadyPlan, string[]>();
 
-export interface Loss {
-  text: string;
-  /** the whole run goes away */
-  gone?: { grade: string; from: number; to: number };
-}
-
-/** Runs that go away or lose days with a change although the planner did not ask for that. */
-export function otherLosses(session: PlanSession, edit: Edit, to: ReadyPlan): Loss[] {
+/** Runs that go away or lose days with a change although the planner did not ask for that, in words. */
+export function otherLosses(session: PlanSession, edit: Edit, to: ReadyPlan): string[] {
   if (!seen.has(to)) {
     const { draft, result } = session.plan!;
     const meant = edit.direct ? runChanges(draft, edit.direct) : [];
     // the run the change is about, wherever it is now
     const own = dayNear(to.draft, edit.grade, edit.day);
-    const lost = runChanges(draft, to.draft).flatMap((c): Loss[] => {
+    const { first, days } = runOn(to.draft, own);
+    const lost = runChanges(draft, to.draft).flatMap((c) => {
       const name = dispOf(c.grade, session.grades);
-      if (c.kind === 'gone') return meant.some((m) => m.kind === 'gone' && m.grade === c.grade && m.from === c.from) ? [] : [{ text: `${name} of ${dates(result, c.from, c.to)} is gone`, gone: { grade: c.grade, from: c.from, to: c.to } }];
+      if (c.kind === 'gone') return meant.some((m) => m.kind === 'gone' && m.grade === c.grade && m.from === c.from) ? [] : [`${name} of ${dates(result, c.from, c.to)} is gone`];
       if (c.kind !== 'days' || c.was - c.days < MANY_DAYS) return [];
       const itself = c.grade === edit.grade && c.from <= own && own <= c.to;
+      // the run beside it gives the days: that is what longer, or later, means
+      const beside = c.to === first - 1 || c.from === first + days;
       // days that another product was put on
       const covered = edit.set?.there && meant.some((m) => m.kind === 'days' && m.grade === c.grade && m.was === c.was && m.days <= c.days);
-      return itself || covered ? [] : [{ text: `${name} runs ${plural(c.days, 'day')}, was ${c.was}` }];
+      return itself || beside || covered ? [] : [`${name} runs ${plural(c.days, 'day')}, was ${c.was}`];
     });
     seen.set(to, lost);
   }
   return seen.get(to)!;
 }
 
-/** A whole run goes away, or something the planner has set goes back: that is worth a question first. */
+/** Another run goes away, one further off gets a good deal shorter, or something the planner has set goes back: such a choice carries a mark, and is asked about first. */
 export const needsAnswer = (session: PlanSession, edit: Edit, to: ReadyPlan) =>
-  undoneBy(session, edit, to).length > 0 || otherLosses(session, edit, to).some((loss) => loss.gone);
+  undoneBy(session, edit, to).length > 0 || otherLosses(session, edit, to).length > 0;
 
 /** The run of `draft` that covers a day, and its first day. */
 export function runOn(draft: Draft, day: number) {

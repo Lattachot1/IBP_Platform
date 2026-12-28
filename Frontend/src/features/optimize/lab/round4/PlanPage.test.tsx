@@ -18,7 +18,7 @@ const evaluated = () => (sent['/api/v1/optimize/evaluate'] ?? []).map((b) => (b.
 const asked = () => (sent['/api/v1/optimize/choices'] ?? []).flatMap((b) => b.choices as PlanChoice[]);
 const open = async (view: 'timeline' | 'calendar' | 'list') => {
   window.localStorage.setItem('plan-view', view);
-  openPage(<LabVersionPage params={{ version: 'FC6' }} />);
+  openPage(<LabVersionPage params={{ version: 'FC7' }} />);
   await screen.findByRole('region', { name: view === 'timeline' ? 'Schedule and charts' : view === 'calendar' ? 'Calendar' : 'Runs' });
 };
 const details = () => within(screen.getByRole('complementary', { name: 'Details' }));
@@ -202,23 +202,30 @@ it('says what the last of several changes did', async () => {
     await waitFor(() => expect(evaluated().some((plan) => plan.includes(`VCR412 ${days}`))).toBe(true));
     await waitFor(() => expect(run(/^VCR-412, .*set by you$/).getAttribute('aria-label')).toContain(`${days} days`));
   }
-  expect(await screen.findByText(/^Last change: as many orders on time/)).toBeTruthy();
+  expect(await screen.findByText(/The last one alone: as many on time/)).toBeTruthy();
 });
 
-it('marks a choice that shortens another run, and asks first where nothing can be pointed at', async () => {
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));
+it('asks before a run further off gets shorter, not for the one beside it', async () => {
+  const four = [{ grade: 'BR150', days: 5 }, { grade: 'VCR412', days: 4 }, { grade: 'VCR617', days: 4 }, { grade: 'BR150', days: 7 }];
   answer({
-    '/api/v1/plans/current': threeRuns,
-    '/api/v1/optimize/choices': judging(() => [ready([{ grade: 'BR150', days: 4 }, { grade: 'VCR412', days: 6 }, { grade: 'BR150', days: 10 }])]),
+    '/api/v1/plans/current': () => ({ plan: { ...savedPlan, draft: { campaigns: four, cleanings: [], pair_plan: [] } }, result: planResult([order()], {}, four), problem: null }),
+    // one day more takes three from the run beside it, two days more take three from the last run
+    '/api/v1/optimize/choices': judging(({ campaigns, keep }) => (keep?.grade === 'VCR412' && keep.last - keep.first === 4
+      ? [ready([{ grade: 'BR150', days: 5 }, { grade: 'VCR412', days: 5 }, { grade: 'VCR617', days: 1 }, { grade: 'BR150', days: 9 }])]
+      : keep?.grade === 'VCR412' && keep.last - keep.first === 5
+        ? [ready([{ grade: 'BR150', days: 5 }, { grade: 'VCR412', days: 6 }, { grade: 'VCR617', days: 5 }, { grade: 'BR150', days: 4 }])]
+        : [ready(campaigns ?? four)])),
   });
   await open('timeline');
-  fireEvent.keyDown(run(/^BR150, 10/), { key: 'Enter' });
-  fireEvent.click(await details().findByRole('button', { name: /^4 days: 2 orders on time.*and it changes other runs$/ }));
-  expect(screen.getByText('4 days: 1 more order on time. VCR-412 runs 6 days, was 8.')).toBeTruthy();
-  expect(evaluated()).not.toContain('BR150 4, VCR412 6, BR150 10');
-  fireEvent.click(screen.getByRole('button', { name: 'Do it' }));
-  await waitFor(() => expect(evaluated()).toContain('BR150 4, VCR412 6, BR150 10'));
-  vi.stubGlobal('matchMedia', undefined);
+  fireEvent.keyDown(run(/^VCR-412, 15/), { key: 'Enter' });
+  expect((await details().findByRole('button', { name: /^5 days: 2 orders on time/ })).getAttribute('aria-label')).not.toContain('changes other runs');
+  fireEvent.click(await details().findByRole('button', { name: /^6 days: 2 orders on time.*and it changes other runs$/ }));
+  const question = within(await screen.findByRole('dialog', { name: 'Other runs change, too' }));
+  // the cost once, in big letters
+  expect(question.getAllByText(/^BR150 runs 4 days, was 7/)).toHaveLength(1);
+  expect(evaluated()).toEqual([]);
+  fireEvent.click(question.getByRole('button', { name: 'Use this plan' }));
+  await waitFor(() => expect(evaluated()).toEqual(['BR150 5, VCR412 6, VCR617 5, BR150 4']));
 });
 
 it('says why some days are not possible, without pointing at them', async () => {
@@ -255,9 +262,31 @@ it('asks before a whole run goes away', async () => {
   fireEvent.click(await details().findByRole('button', { name: /^9 days: 2 orders/ }));
   const question = within(await screen.findByRole('dialog', { name: 'Other runs change, too' }));
   expect(question.getByText('VCR-412 of 28 to 29 Dec is gone')).toBeTruthy();
-  expect(question.getByText(/No plan was found that keeps every run/)).toBeTruthy();
+  expect(question.getByText(/^Nothing is changed yet\. This is the best plan for the orders that was found\.$/)).toBeTruthy();
   expect(evaluated()).toEqual([]);
   fireEvent.click(question.getByRole('button', { name: 'Use this plan' }));
   await waitFor(() => expect(evaluated()).toEqual(['BR150 5, VCR412 9, BR150 6']));
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('keeps the main buttons at hand while the panel is below the screen', async () => {
+  answer({ '/api/v1/plans/current': threeRuns });
+  const place = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const top = this.getAttribute('aria-label') === 'Details' ? 2000 : 0;
+    return { x: 0, y: top, left: 0, right: 0, top, bottom: top, width: 0, height: 0, toJSON: () => ({}) };
+  });
+  try {
+    await open('timeline');
+    const bar = () => screen.queryByRole('region', { name: 'Change it here' });
+    // not for what the page opens with
+    expect(bar()).toBeNull();
+    fireEvent.keyDown(run(/^VCR-412, 15/), { key: 'Enter' });
+    expect(within(bar()!).getByText('VCR-412, 8 days')).toBeTruthy();
+    fireEvent.click(within(bar()!).getByRole('button', { name: 'One day longer' }));
+    await waitFor(() => expect(evaluated()).toEqual(['BR150 5, VCR412 9, BR150 6']));
+    fireEvent.click(within(bar()!).getByRole('button', { name: 'Close' }));
+    expect(bar()).toBeNull();
+  } finally {
+    place.mockRestore();
+  }
 });

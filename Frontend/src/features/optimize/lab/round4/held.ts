@@ -49,11 +49,15 @@ export function followed(campaigns: Campaign[], run: HeldRun): HeldRun {
 export const isAbout = (run: HeldRun, grade: string, first: number, last: number) =>
   run.grade === grade && (run.there ? run.first <= last && run.last >= first : run.first === first);
 
+/** A run that ends where the planner has put the cleaning after it: its first and its last day are kept, but nobody has set them. */
+export const isForCleaning = (run: HeldRun) => !!(run.start && run.least && run.most);
+
 /** What a later change would take back, in words. */
 export function undoneWords(result: OptimizeResult, campaigns: Campaign[], run: HeldRun, grades: GradeMeta[]): string {
   const name = dispOf(run.grade, grades);
   const place = placeOf(campaigns, run);
   if (run.there) return `${name} is not made on all of ${dates(result, run.first, run.last)}, as you had set`;
+  if (isForCleaning(run)) return `The cleaning does not start on ${dates(result, run.last + 1, run.last + 1)}, as you had set`;
   if (!place) return `${name} is gone, which you had set`;
   if (run.start && place.first !== run.first) return `${name} starts on ${dates(result, place.first, place.first)}, you had set ${dates(result, run.first, run.first)}`;
   return `${name} runs ${plural(daysOf(place), 'day')}, you had set ${daysOf(run)}`;

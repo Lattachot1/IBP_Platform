@@ -7,7 +7,7 @@ import { useChoices } from '../useChoices';
 import { Waiting, moreOrFewer } from './choices';
 import { isKept, undoneWords } from './held';
 import { PlanOption } from './PlanOption';
-import type { AskedChange, Planner } from './usePlanner';
+import { otherLosses, type AskedChange, type Planner } from './usePlanner';
 
 /** The panel beside the plan: the card stands next to it. */
 function besidePanel(): Anchor {
@@ -16,8 +16,8 @@ function besidePanel(): Anchor {
 }
 
 /**
- * Before a change that takes a whole run away, or something the planner has
- * set: the plan it leads to, and the one that lets go of what was set before.
+ * Before a change that costs other runs something, or takes back what the
+ * planner has set: the plan it leads to, and the one that lets go of what was set before.
  */
 export function Ways({ session, planner, asked: { edit, to } }: { session: PlanSession; planner: Planner; asked: AskedChange }) {
   const { grades, plan } = session;
@@ -34,12 +34,13 @@ export function Ways({ session, planner, asked: { edit, to } }: { session: PlanS
   return (
     <Layer anchor={besidePanel()} name="ways" label="Other runs change, too" width={560} onClose={planner.leave}
       head={<h2 className="text-base font-semibold text-slate-900">This changes more than you asked for</h2>}>
-      <p className="mb-3 text-[13px] leading-5 text-slate-700">Nothing is changed yet. {other ? 'Choose the plan to go on with.' : !looking && 'No plan was found that keeps every run and every plant rule.'}</p>
+      <p className="mb-3 text-[13px] leading-5 text-slate-700">Nothing is changed yet. {other ? 'These are the best plans for the orders that were found. Choose one, or leave the plan as it is.' : 'This is the best plan for the orders that was found.'}</p>
       <ul className="divide-y divide-slate-200">
         {ways.map((way, i) => (
           <PlanOption key={i} session={session} plan={way.plan} title={way.title} primary={i === 0}
             compared={`${moreOrFewer(way.plan.orders_on_time - now)}. ${plural(way.plan.days_changed, 'day')} of the plan ${way.plan.days_changed === 1 ? 'changes' : 'change'}`}
             undone={held.filter((run) => !isKept(way.plan.draft.campaigns, run)).map((run) => undoneWords(result, way.plan.draft.campaigns, run, grades))}
+            losses={otherLosses(session, edit, way.plan)}
             onUse={() => planner.take(edit, way.plan, true)} />
         ))}
       </ul>

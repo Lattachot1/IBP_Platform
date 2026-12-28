@@ -22,12 +22,12 @@ import { PlanInputs } from '../../PlanInputs';
 import type { PlanSession } from '../../PlanSession';
 import { usePlanTitle, useUndoKeys } from '../LabFrame';
 import type { Pick } from '../pick';
-import { onTimeWords } from '../words';
 import { Calendar } from './Calendar';
 import { List } from './List';
 import { NoticeBar } from './NoticeBar';
 import { PlanTop } from './PlanTop';
 import { PrintSheet } from './PrintSheet';
+import { QuickBar, useQuickBar } from './QuickBar';
 import { Timeline } from './Timeline';
 import { Toolbar, type View } from './Toolbar';
 import { useDays } from './useDays';
@@ -86,14 +86,23 @@ function Details({ session }: { session: PlanSession }) {
   );
 }
 
-/** What the last of several changes did; the figures beside it show all of them together. */
+/** What the figures are compared with, and what the last of several changes did by itself. */
 function LastChange({ session, economics }: { session: PlanSession; economics: Economics | null }) {
+  const { origin } = session;
   const { at, steps } = session.plan!;
-  if (at < 2) return null;
+  if (at === 0) return null;
+  const together = <span className="block">Figures: {plural(at, 'change')} against {origin?.saved?.name ?? 'the plan as it was made'}</span>;
+  if (at === 1) return together;
   const [was, now] = [steps[at - 1], steps[at]].map((step) => figuresOf(step.result, economics));
   const orders = now.onTime - was.onTime;
   const late = Math.round(now.lateTons - was.lateTons);
-  return <>Last change: {onTimeWords(orders)}{late !== 0 && `, late ${signed(late)} t`}{was.margin !== null && now.margin !== null && Math.abs(now.margin - was.margin) >= figureInfo('margin').smallest && `, margin ${signedUsd(now.margin - was.margin)}`}</>;
+  const margin = was.margin !== null && now.margin !== null ? now.margin - was.margin : 0;
+  return (
+    <>
+      {together}
+      The last one alone: {orders === 0 ? 'as many on time' : `${Math.abs(orders)} ${orders > 0 ? 'more' : 'fewer'} on time`}{late !== 0 && `, late ${signed(late)} t`}{Math.abs(margin) >= figureInfo('margin').smallest && `, margin ${signedUsd(margin)}`}
+    </>
+  );
 }
 
 /** The plan on screen, and everything that changes it. */
@@ -107,6 +116,7 @@ function Board({ session, pick, economics }: { session: PlanSession; pick: Pick;
   const days = useDays(session, pick, planner);
   const lengths = useLengths(session, pick, planner);
   const tools = { pick, planner, days, lengths };
+  const quick = useQuickBar(tools);
   const jump = useCallback<typeof editor.jump>((type) => { say(null); editorJump(type); }, [say, editorJump]);
   useUndoKeys(session, jump);
 
@@ -128,14 +138,15 @@ function Board({ session, pick, economics }: { session: PlanSession; pick: Pick;
               ? <button type="button" className="btn" onClick={() => { say(null); editor.goTo(plan.steps.length - 1); }} title="All your changes again">Redo all</button>
               : <button type="button" className="btn" disabled={!edited} onClick={undoAll} title="Back to the plan as it was opened">Undo all</button>}
           </div>
-          <p className="mt-1 h-4 text-xs leading-4 text-slate-700" role="status"><LastChange session={session} economics={economics} /></p>
+          <p className="mt-1 min-h-4 text-xs leading-4 text-slate-700 xl:min-h-8" role="status"><LastChange session={session} economics={economics} /></p>
         </div>
       </PlanTop>
       <Toolbar session={session} pick={pick} view={view} onView={setView} />
       {view === 'timeline' ? <Timeline session={session} tools={tools} /> : view === 'calendar' ? <Calendar session={session} tools={tools} /> : <List session={session} tools={tools} />}
       <Details session={session} />
       {planner.asked && <Ways session={session} planner={planner} asked={planner.asked} />}
-      <NoticeBar pick={pick} />
+      {quick.shown && <QuickBar session={session} tools={tools} onClose={quick.close} />}
+      <NoticeBar pick={pick} raised={quick.shown} />
     </>
   );
 }
