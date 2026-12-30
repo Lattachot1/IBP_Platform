@@ -55,6 +55,7 @@ class SalesOrder(BaseModel):
     order_no: str
     item_no: int
     material_no: str
+    source_material_no: Optional[str] = Field(default=None, exclude=True)
     tons: float
     shipped_tons: float
     due_date: date

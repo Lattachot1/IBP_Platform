@@ -51,7 +51,7 @@ def parse(workbook, products: dict) -> Parsed:
         if latest is None or day > latest:
             latest, tons = day, {}
         code = _code_of(row)
-        if code is not None:
+        if code is not None and code not in products:
             code = alias_map.get(code, code)      # a combined spec is one product
         if code is None:
             parsed.warn(row_no, "Mat + Spec.",

@@ -2,6 +2,7 @@
 
 export interface Product {
   material_no: string;
+  codes?: string[];
   description: string;
   group_code: string;
   min_stock_tons: number;
@@ -10,8 +11,33 @@ export interface Product {
   updated_by: string;
 }
 
+export interface RegisteredProduct {
+  material_no: string;
+  description: string;
+  group_code: string;
+  is_active: boolean;
+  codes: string[];
+  code_specs?: string[];
+}
+
+export interface ShipToRule {
+  material: string;
+  ship_to: string;
+  code: string;
+  customer: string;
+}
+
+export interface PlanningWorkflow {
+  products: RegisteredProduct[];
+  mappings: ShipToRule[];
+  orders: SalesOrder[];
+  pending: SalesOrder[];
+  source_updated_at: string | null;
+}
+
 export interface NewProduct {
   material_no: string;
+  codes?: string[];
   description: string;
   group_code: string;
   min_stock_tons: number;
@@ -87,6 +113,9 @@ export interface SalesOrder {
   order_no: string;
   item_no: number;
   material_no: string;
+  product_key?: string | null;
+  source_material_no?: string;
+  customer?: string | null;
   tons: number;
   shipped_tons: number;
   open_tons: number;

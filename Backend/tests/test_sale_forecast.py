@@ -6,6 +6,7 @@ one datetime column per month, then per segment one row per customer
 """
 
 from datetime import date, datetime
+from functools import partial
 
 import openpyxl
 import pytest
@@ -72,6 +73,7 @@ def test_endpoint_publishes_manual_rows_and_clear_gives_the_engine_back(monkeypa
     path = tmp_path / "Product Status 2026.xlsx"
     build_workbook().save(path)
     monkeypatch.setattr(sale_forecast, "find_status_workbook", lambda: path)
+    monkeypatch.setattr(sale_forecast, "publish", partial(sale_forecast.publish, today=date(2026, 11, 1)))
 
     checked = client.post("/api/v1/forecasts/from-sale-forecast?dry_run=true").json()
     assert checked["status"] == "checked" and checked["rows"] == 3

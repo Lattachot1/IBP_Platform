@@ -13,6 +13,18 @@
 USE IBP_DB;
 GO
 
+-- The latest SAP order feed and the planner's material and ship-to assignments.
+-- A single locked row makes snapshot replacement and mapping edits atomic.
+IF OBJECT_ID(N'dbo.PlanningWorkflow', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.PlanningWorkflow (
+        Id INT PRIMARY KEY CHECK (Id = 1),
+        Payload NVARCHAR(MAX) NOT NULL CHECK (ISJSON(Payload) = 1)
+    );
+    INSERT INTO dbo.PlanningWorkflow VALUES (1, N'{}');
+END
+GO
+
 -- Product master (SAP material). Products are never deleted: IsActive = 0.
 IF OBJECT_ID(N'dbo.Products', N'U') IS NULL
 BEGIN
@@ -29,6 +41,16 @@ BEGIN
     );
 
     CREATE NONCLUSTERED INDEX IX_Products_GroupCode ON dbo.Products(GroupCode);
+END
+GO
+
+-- One editable array of full material codes per planning product.
+IF OBJECT_ID(N'dbo.ProductCodeLists', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.ProductCodeLists (
+        ProductNo NVARCHAR(40) PRIMARY KEY REFERENCES dbo.Products(MaterialNo),
+        Codes NVARCHAR(MAX) NOT NULL CHECK (ISJSON(Codes) = 1)
+    );
 END
 GO
 

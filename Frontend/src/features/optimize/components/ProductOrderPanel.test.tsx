@@ -27,6 +27,8 @@ const plan = {
 describe('ProductOrderPanel', () => {
   it('shows per-product daily tons with row totals', () => {
     render(<ProductOrderPanel plan={plan} view={view} />);
+    expect(screen.getByRole('columnheader', { name: '09 Nov Mon' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: '10 Nov Tue' })).toBeTruthy();
     const rowA = screen.getByText('UBEPOL BR150 MOCK-A').closest('tr');
     expect(rowA?.textContent).toContain('120');
     expect(rowA?.textContent).toContain('80');

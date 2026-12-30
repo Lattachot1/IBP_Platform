@@ -1,10 +1,68 @@
-import { useState } from 'react';
-import { demandError } from '../planForm';
+import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { describeFailure, putJson } from '@/lib/apiClient';
+import { usePlanningDemand } from '../usePlanningDemand';
+import { buildRequest, demandError } from '../planForm';
 import type { OptimizePlan } from '../useOptimizePlan';
 
 const tonsFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
 
-export function DemandInputs({ plan }: { plan: OptimizePlan }) {
+function DemandDialog({ plan, close }: { plan: OptimizePlan; close: () => void }) {
+  const [draft, setDraft] = useState(plan.form);
+  const demand = usePlanningDemand(draft, setDraft);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [versions] = useState(() => Object.fromEntries(plan.demand.products[0]?.months.map(c => [c.month, c.version ?? 0]) ?? []));
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  async function apply() {
+    setSaving(true);
+    const values = buildRequest(draft).monthly_product_demand;
+    try {
+      await putJson('/api/v1/planning-workflow/monthly-demand', {
+        months: Object.fromEntries(demand.months.map(m => [m, values[m] ?? {}])), versions,
+      });
+      plan.patch({ monthlyDemand: draft.monthlyDemand });
+      void plan.demand.load();
+      close();
+    } catch (e) { setSaveError(describeFailure(e)); }
+    finally { setSaving(false); }
+  }
+  return <dialog ref={ref} onCancel={e => { if (saving) e.preventDefault(); else close(); }} aria-labelledby="demand-dialog-title"
+    className="opt-demand-dialog m-auto rounded-xl border shadow-2xl backdrop:bg-slate-900/50">
+    <h2 id="demand-dialog-title" className="text-2xl font-bold">Monthly demand by product</h2>
+    <fieldset disabled={saving}><DemandInputs plan={{ ...plan, form: draft, demand }} /></fieldset>
+    {saveError && <p role="alert" className="mt-2 text-rose-700">{saveError}</p>}
+    <div className="opt-demand-actions">
+      <button type="button" disabled={saving} onClick={close} className="rounded border px-4 py-2">Cancel</button>
+      <button type="button" disabled={saving || demand.invalid || demand.loading || !!demand.error || !demand.products.length}
+        className="opt-demand-apply"
+        onClick={() => void apply()}>{saving ? 'Saving…' : 'Apply demand'}</button>
+    </div>
+  </dialog>;
+}
+
+export function DemandEditor({ plan }: { plan: OptimizePlan }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (window.location.hash === '#monthly-demand') setOpen(true);
+  }, []);
+  return <>
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-sm">{plan.demand.products.length} products · {plan.demand.months.length} months</span>
+      <button type="button" className="opt-addbtn" aria-haspopup="dialog" disabled={plan.solving || plan.demand.loading || !!plan.demand.error} onClick={() => setOpen(true)}>Expand</button>
+    </div>
+    {plan.demand.error && <p role="alert" className="mb-2 text-sm text-rose-700">{plan.demand.error} <Link href="/planning-data">Open Planning Data</Link></p>}
+    {!plan.demand.error && <DemandInputs plan={plan} preview />}
+    {open && !plan.demand.loading && !plan.demand.error && <DemandDialog plan={plan} close={() => setOpen(false)} />}
+  </>;
+}
+
+export function DemandInputs({ plan, preview = false }: { plan: OptimizePlan; preview?: boolean }) {
   const { form, grades, solving, demand } = plan;
   const { months, products, floors, loading, error, load, update } = demand;
   const [group, setGroup] = useState('');
@@ -12,6 +70,7 @@ export function DemandInputs({ plan }: { plan: OptimizePlan }) {
 
   return (
     <div>
+      {!preview && <>
       <button type="button" className="opt-addbtn" onClick={() => void load(true)} disabled={loading || solving}>
         {loading ? 'Loading planning data…' : 'Load from Planning Data'}
       </button>
@@ -28,7 +87,8 @@ export function DemandInputs({ plan }: { plan: OptimizePlan }) {
       {demand.invalid && (
         <p role="alert" className="opt-railnote text-rose-700">Correct the highlighted demand before running the plan.</p>
       )}
-      <div className="mt-2 max-h-80 overflow-auto rounded-lg border border-slate-200 bg-white">
+      </>}
+      <div className={`mt-2 overflow-auto rounded-lg border border-slate-200 bg-white ${preview ? 'max-h-56' : 'opt-demand-scroll'}`}>
         <table className="w-full text-left text-[11px] text-slate-700" aria-label="Monthly demand in tons per product">
           <thead className="sticky top-0 z-10 bg-slate-50 text-slate-500">
             <tr>
@@ -52,6 +112,11 @@ export function DemandInputs({ plan }: { plan: OptimizePlan }) {
                 {months.map((month) => {
                   const floor = floors[month]?.[product.material_no];
                   const raw = form.monthlyDemand[month]?.[product.material_no];
+                  if (preview) return (
+                    <td key={month} className="px-2 py-1 text-right tabular-nums">
+                      {raw?.trim() ? tonsFormat.format(Number(raw)) : floor !== undefined ? tonsFormat.format(floor) : '—'}
+                    </td>
+                  );
                   const issue = demandError(raw ?? '', floor ?? 0);
                   const noteId = `demand-${product.material_no}-${month}`;
                   return (
@@ -87,10 +152,10 @@ export function DemandInputs({ plan }: { plan: OptimizePlan }) {
           </tbody>
         </table>
       </div>
-      <p className="opt-railnote">
+      {!preview && <p className="opt-railnote">
         Load from Planning Data splits extra forecast by this month&apos;s order mix, using earlier orders when needed.
         Actual orders keep their due dates. Demand above each product&apos;s order total is due by month end.
-      </p>
+      </p>}
     </div>
   );
 }

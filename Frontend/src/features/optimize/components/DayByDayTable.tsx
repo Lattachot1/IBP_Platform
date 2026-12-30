@@ -7,8 +7,8 @@ import type { OptimizeResult } from '../types';
 export function DayByDayTable({ plan, view }: { plan: OptimizePlan; view: OptimizeResult }) {
   const { grades, conflictDays, productNames } = plan;
   return (
-    <section className="opt-panel opt-details" aria-label="Day-by-day table">
-      <details className="opt-details">
+    <section className="opt-panel" aria-label="Day-by-day table">
+      <details className="opt-details" style={{ margin: 0 }}>
         <summary>Full day-by-day plan ({view.days.length} rows)</summary>
         <div className="opt-twrap">
           <table className="opt-table">

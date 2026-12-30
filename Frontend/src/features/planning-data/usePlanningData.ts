@@ -8,6 +8,7 @@ import {
   ImportRejected,
   createProduct,
   getForecasts,
+  getPlanningWorkflow,
   getQcLots,
   getSalesOrders,
   getStock,
@@ -23,6 +24,7 @@ import type {
   ImportKind,
   ImportReport,
   NewProduct,
+  PlanningWorkflow,
   Product,
   ProductChange,
   ProductGroup,
@@ -96,6 +98,28 @@ export function useProductMaster() {
 }
 
 export type ProductMasterState = ReturnType<typeof useProductMaster>;
+
+export function usePlanningWorkflow() {
+  const [data, setData] = useState<PlanningWorkflow | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
+  const reload = useCallback(async () => {
+    const sequence = ++latest.current;
+    try {
+      const result = await getPlanningWorkflow();
+      if (sequence !== latest.current) return;
+      setData(result);
+      setError(null);
+    } catch (err) {
+      if (sequence === latest.current) setError(describeFailure(err));
+    }
+  }, []);
+  useEffect(() => {
+    void reload();
+    return () => { latest.current += 1; };
+  }, [reload]);
+  return { data, error, reload };
+}
 
 // ---------------------------------------------------------------------------
 // CSV import: check (dry run) first, then import the same file
@@ -173,7 +197,7 @@ export type CsvImportState = ReturnType<typeof useCsvImport>;
 // ---------------------------------------------------------------------------
 // What is in the planning tables now
 // ---------------------------------------------------------------------------
-export function usePlanningViews() {
+export function usePlanningViews(byProduct = false) {
   const [stock, setStock] = useState<StockSnapshot | null>(null);
   const [lots, setLots] = useState<QcLot[]>([]);
   const [orders, setOrders] = useState<SalesOrder[]>([]);
@@ -186,7 +210,7 @@ export function usePlanningViews() {
     const sequence = ++refreshSequence.current;
     setLoading(true);
     try {
-      const [s, l, o, f] = await Promise.all([getStock(), getQcLots(), getSalesOrders(), getForecasts()]);
+      const [s, l, o, f] = await Promise.all([getStock(byProduct), getQcLots(), getSalesOrders(), getForecasts()]);
       if (sequence !== refreshSequence.current) return;
       setStock(s);
       setLots(l);
@@ -198,7 +222,7 @@ export function usePlanningViews() {
     } finally {
       if (sequence === refreshSequence.current) setLoading(false);
     }
-  }, []);
+  }, [byProduct]);
 
   useEffect(() => {
     void refresh();
@@ -208,7 +232,7 @@ export function usePlanningViews() {
    * value); resolves to an error message, or null when saved. */
   const setStockAdjustment = useCallback(async (materialNo: string, tons: number | null): Promise<string | null> => {
     try {
-      const row = await putStockAdjustment(materialNo, tons);
+      const row = await putStockAdjustment(materialNo, tons, byProduct);
       setStock((s) => {
         if (!s) return s;
         const others = s.adjustments.filter((a) => a.material_no !== materialNo);
@@ -218,7 +242,7 @@ export function usePlanningViews() {
     } catch (err) {
       return describeFailure(err);
     }
-  }, []);
+  }, [byProduct]);
 
   const saveSalesOrder = useCallback(async (orderNo: string, itemNo: number, change: SalesOrderChange): Promise<string | null> => {
     try {

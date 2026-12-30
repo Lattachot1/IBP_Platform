@@ -17,7 +17,7 @@ stock or hand-enter stock adjustments.
 
 import logging
 import re
-from datetime import date
+from datetime import date, datetime, timezone
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request
@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 
 from optimization.engine import plant_groups
 from optimization.planning import product_demand_grid
-from planning_data import imports, products, stock_workbook, store
+from planning_data import imports, products, stock_workbook, store, workflow
 from planning_data.market_aliases import codespec_aliases
 from planning_data.records import (
     Forecast, QcLot, SalesOrder, SalesOrderBatch, SalesOrderChange, StockAdjustment, StockSnapshot,
@@ -116,9 +116,14 @@ async def handle_import_stock_workbook(dry_run: bool = False, loaded_by: str = _
     snapshot of that date, like every stock import. dry_run=true counts
     the rows without keeping them."""
     def run():
-        parsed = stock_workbook.parse(stock_workbook.load_status_workbook(), _product_index())
-        return _finish(parsed, dry_run, lambda: store.get_store().replace_stock(
-            parsed.snapshot_date, parsed.records, loaded_by, dry_run=dry_run))
+        with workflow.state() as data:
+            catalog = workflow.Catalog(products.get_store().list(), data.get("codes", {}))
+        workbook = stock_workbook.load_status_workbook()
+        try:
+            parsed = stock_workbook.parse(workbook, catalog.owner)
+        finally:
+            workbook.close()
+        return _finish(parsed, dry_run, lambda: workflow.write_workbook_stock(parsed, loaded_by, dry_run))
 
     try:
         return await run_in_threadpool(run)
@@ -160,7 +165,7 @@ def handle_sales_order_batch(batch: SalesOrderBatch, dry_run: bool = False):
     for index, item in enumerate(batch.orders):
         key = (item.order_no.casefold(), item.item_no)
         material = item.material_no.upper()
-        material = aliases.get(material, material)
+        material = material if material in products_by_material else aliases.get(material, material)
         if key in seen:
             errors.append({"loc": ["body", "orders", index, "item_no"], "msg": "duplicate order and item"})
         if material not in products_by_material:
@@ -210,16 +215,42 @@ class StockAdjustmentUpdate(BaseModel):
 
 @router.put("/api/v1/stock-adjustments/{material_no}", response_model=Optional[StockAdjustment])
 def handle_set_stock_adjustment(material_no: str, req: StockAdjustmentUpdate,
-                                updated_by: str = _editor()) -> Optional[StockAdjustment]:
+                                updated_by: str = _editor(), by_product: bool = False) -> Optional[StockAdjustment]:
     """Hand-enter one material's on-hand stock: the planner's corrected
     figure, used instead of the imported snapshot value and also when no
     snapshot has been imported at all (e.g. before the SAP feed arrives).
     `tons: null` clears the adjustment back to the imported value."""
     key = material_no.strip().upper()
-    if key not in _product_index():
-        raise HTTPException(status_code=422, detail="%s is not in the product master" % key)
+    product_index = _product_index()
     try:
-        return store.get_store().set_stock_adjustment(key, req.tons, updated_by)
+        if by_product:
+            with workflow.state(write=True) as data:
+                catalog = workflow.Catalog(product_index.values(), data.get("codes", {}))
+                product = catalog.product_key(key)
+                if product is None:
+                    raise WriteRejected(f"{key} is not in the product master")
+                adjustment = None if req.tons is None else StockAdjustment(
+                    material_no=product, adjust_tons=round(req.tons, 3),
+                    updated_at=datetime.now(timezone.utc), updated_by=updated_by,
+                )
+                data.setdefault("product_stock_adjustments", {})[product] = (
+                    adjustment.model_dump(mode="json") if adjustment else None
+                )
+                return adjustment
+        if key in product_index:
+            return store.get_store().set_stock_adjustment(key, req.tons, updated_by)
+        with workflow.state(write=True) as data:
+            catalog = workflow.Catalog(product_index.values(), data.get("codes", {}))
+            if key not in catalog.owner:
+                raise WriteRejected(f"{key} is not in the product master")
+            adjustments = data.setdefault("stock_adjustments", {})
+            if req.tons is None:
+                adjustments.pop(key, None)
+                return None
+            adjustment = StockAdjustment(material_no=key, adjust_tons=round(req.tons, 3),
+                                         updated_at=datetime.now(timezone.utc), updated_by=updated_by)
+            adjustments[key] = adjustment.model_dump(mode="json")
+            return adjustment
     except StoreUnavailable:
         raise _unavailable("could not save the stock adjustment")
 
@@ -228,11 +259,16 @@ def handle_set_stock_adjustment(material_no: str, req: StockAdjustmentUpdate,
 # reads
 # ----------------------------------------------------------------------------
 @router.get("/api/v1/stock", response_model=StockSnapshot)
-def handle_read_stock(on: Optional[date] = None) -> StockSnapshot:
+def handle_read_stock(on: Optional[date] = None, by_product: bool = False) -> StockSnapshot:
     """The latest stock snapshot (on or before `on` when given) plus every
     hand-entered stock adjustment."""
     try:
-        return store.get_store().stock_snapshot(on)
+        with workflow.state() as data:
+            snapshot = workflow.stock_at(data, store.get_store().stock_snapshot(on), on)
+            if not by_product:
+                return snapshot
+            catalog = workflow.Catalog(products.get_store().list(), data.get("codes", {}))
+            return catalog.product_stock(snapshot, data.get("product_stock_adjustments", {}))
     except StoreUnavailable:
         raise _unavailable("could not load stock")
 
@@ -249,7 +285,13 @@ def handle_read_qc_lots(status: Optional[Literal["in_qc", "released", "rejected"
 def handle_read_sales_orders(status: Optional[Literal["open", "closed", "cancelled"]] = None,
                              due_from: Optional[date] = None, due_to: Optional[date] = None) -> List[SalesOrder]:
     try:
-        return store.get_store().sales_orders(status, due_from, due_to)
+        with workflow.state() as data:
+            if "snapshot" not in data:
+                return store.get_store().sales_orders(status, due_from, due_to)
+            catalog = workflow.Catalog(products.get_store().list(), data.get("codes", {}))
+            orders, pending = workflow.resolve(data, catalog, [])
+            return [o for o in orders + pending if (not status or o.status == status)
+                    and (not due_from or o.due_date >= due_from) and (not due_to or o.due_date <= due_to)]
     except StoreUnavailable:
         raise _unavailable("could not load sales orders")
 
@@ -265,6 +307,10 @@ def handle_update_sales_order(
     if "tons" in changes:
         changes["tons"] = float(changes["tons"])
     try:
+        with workflow.state() as data:
+            pipeline_owned = "snapshot" in data
+        if pipeline_owned:
+            raise HTTPException(status_code=409, detail="Order changes must come from the SAP/ZSDR snapshot.")
         order = store.get_store().update_sales_order(order_no, item_no, changes)
     except WriteRejected as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -312,10 +358,20 @@ def handle_product_demand_grid(start_month: str, months: int = Query(default=3, 
     month_starts = [_shift_month(first, offset) for offset in range(months)]
     try:
         st = store.get_store()
-        return product_demand_grid(
-            _plant_group_ids(), products.get_store().list(), st.sales_orders(),
+        data, catalog, orders, missing = workflow.read_inputs()
+        if missing:
+            raise HTTPException(status_code=422, detail=f"Complete {len(missing)} order mapping(s) in Planning Data.")
+        grid = product_demand_grid(
+            _plant_group_ids(), [catalog.by_key[k] for k in catalog.codes], catalog.logical_orders(orders),
             st.forecasts(first, month_starts[-1]), month_starts,
         )
+        for row in grid:
+            for cell in row["months"]:
+                saved = data.get("demand", {}).get(cell["month"].isoformat())
+                if saved:
+                    cell["version"] = saved["version"]
+                    cell["saved_tons"] = saved["values"].get(row["material_no"])
+        return grid
     except StoreUnavailable:
         raise _unavailable("could not load the product demand grid")
 
@@ -343,7 +399,7 @@ def handle_forecast_grid(start_month: str, months: int = Query(default=3, ge=1, 
     try:
         st = store.get_store()
         rows = st.forecasts(first, last)
-        ordered = st.ordered_tons_by_month(_plant_group_ids(), first, _shift_month(last, 1))
+        ordered = workflow.ordered_by_month(st, _plant_group_ids(), first, _shift_month(last, 1))
     except StoreUnavailable:
         raise _unavailable("could not load the forecast grid")
     effective = {}
@@ -379,7 +435,7 @@ def handle_set_forecast(group_code: str, month: str, req: ForecastUpdate,
         raise HTTPException(status_code=422, detail="%s is not a plant group" % group_code)
     try:
         st = store.get_store()
-        ordered = st.ordered_tons_by_month([group_code], month_date, _shift_month(month_date, 1)) \
+        ordered = workflow.ordered_by_month(st, [group_code], month_date, _shift_month(month_date, 1)) \
             .get((group_code, month_date), 0.0)
         if req.tons < ordered - 1e-9:
             raise HTTPException(status_code=422, detail=(

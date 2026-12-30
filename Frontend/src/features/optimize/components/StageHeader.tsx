@@ -11,7 +11,7 @@ export function StageHeader({ plan, view }: { plan: OptimizePlan; view: Optimize
         <h1>{view.horizon_days}-Day Production Plan</h1>
         <span className="opt-title">
           <span className={'opt-sub' + (unapplied && !editing ? ' old' : '')}>
-            {view.start_date} · starts from {dispOf(shown?.form.initGrade ?? form.initGrade, grades)} ·{' '}
+            {view.start_date}{view.planning && ` · Stock snapshot: ${view.planning.snapshot_date ?? 'unavailable'}`} · starts from {dispOf(shown?.form.initGrade ?? form.initGrade, grades)} ·{' '}
             {editing ? 'hand-edited plan (optimized plan shown as ghost)' : offline || phase === 'sample' ? 'built-in sample data' : 'live backend result'}
             {view.planning && !editing ? ' · planned per product from the planning data' : ''}
           </span>

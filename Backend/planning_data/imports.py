@@ -197,7 +197,7 @@ def _resolve_material(parsed: Parsed, table: Table, line: int, cells, products: 
     is one product with '400003-ST', see planning_data.market_aliases),
     then the master membership check."""
     material = table.cell(cells, "Material Number").upper()
-    material = alias_map.get(material, material)
+    material = material if material in products else alias_map.get(material, material)
     if not material:
         parsed.error(line, "Material Number", "material number is empty")
         return None
@@ -276,7 +276,7 @@ def parse_qc_lots(data: bytes, products: dict) -> Parsed:
             continue
         seen[lot_no] = line
         raw_material = table.cell(cells, "Material Number").upper()
-        material = alias_map.get(raw_material, raw_material)
+        material = raw_material if raw_material in products else alias_map.get(raw_material, raw_material)
         batch = table.cell(cells, "Batch Number").upper()
         suffix = _BATCH_MARKET.search(batch) if batch else None
         market = (material.split("-")[0] + "-" + suffix.group(1)) if suffix and material else None

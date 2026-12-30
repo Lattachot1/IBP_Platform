@@ -11,7 +11,7 @@
   --line: #e2e8f0;
   --baseline: #cbd5e1;
   --border: rgba(15, 23, 42, 0.1);
-  --hatch: rgba(15, 23, 42, 0.16);
+  --cleaning: #d1d5db;
   --ink: #0f172a;
   --ink2: #475569;
   --muted: #64748b;
@@ -336,6 +336,45 @@
 }
 .opt-addbtn:hover { color: var(--ink); border-color: var(--ink2); }
 
+.opt-demand-dialog {
+  width: min(96vw, 72rem);
+  max-height: 90dvh;
+  padding: clamp(12px, 2vw, 20px);
+  background: #fff;
+  color: #172033;
+}
+.opt-demand-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
+.opt-demand-dialog fieldset,
+.opt-demand-dialog fieldset > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.opt-demand-dialog .opt-demand-scroll { flex: 1 1 auto; min-height: 9rem; max-height: 52dvh; }
+.opt-demand-dialog table,
+.opt-demand-dialog .opt-field select,
+.opt-demand-dialog .opt-addbtn { font-size: 16px; }
+.opt-demand-dialog .opt-addbtn { align-self: flex-start; }
+.opt-demand-dialog .opt-field select { max-width: 24rem; }
+.opt-demand-dialog th, .opt-demand-dialog td { padding: 8px 12px; }
+.opt-demand-dialog th[scope="row"] { width: clamp(9rem, 22vw, 20rem); }
+.opt-demand-dialog td input { width: 8rem; min-height: 42px; padding: 6px 10px; font-size: 18px; }
+.opt-demand-dialog td input + div,
+.opt-demand-dialog .opt-field label,
+.opt-demand-dialog .opt-railnote { font-size: 14px; }
+.opt-demand-actions { display: flex; justify-content: flex-end; gap: 10px; border-top: 1px solid #cbd5e1; padding-top: 12px; }
+.opt-demand-actions button { min-height: 44px; padding: 8px 20px; font-size: 16px; }
+.opt-demand-actions .opt-demand-apply { border-radius: 6px; background: #17429b; color: white; font-weight: 600; }
+.opt-demand-actions .opt-demand-apply:hover:enabled { background: #103477; }
+.opt-demand-actions .opt-demand-apply:disabled { background: #e2e8f0; color: #475569; opacity: 1; }
+@media (max-height: 580px) {
+  .opt-demand-dialog fieldset { flex: none; }
+  .opt-demand-dialog .opt-demand-scroll { max-height: 50dvh; }
+  .opt-demand-dialog { overflow-y: auto; }
+}
+
 /* ---- solve problem banner ---- */
 .opt-alert {
   border: 1px solid var(--warn);
@@ -485,7 +524,7 @@
   gap: 6px;
   font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
   font-size: 12px;
-  background: repeating-linear-gradient(45deg, transparent 0 4px, var(--hatch) 4px 6px), var(--surface2);
+  background: var(--cleaning);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 3px 6px 3px 8px;
@@ -681,6 +720,7 @@ table.opt-table tr.conflict td { background: var(--bad-bg); }
 .opt-d.wknd b { color: var(--muted); }
 .opt-grow {
   display: grid;
+  row-gap: 3px;
   grid-template-columns: 70px repeat(28, 46px);
 }
 .opt-glabel {
@@ -706,6 +746,18 @@ table.opt-table tr.conflict td { background: var(--bad-bg); }
   cursor: default;
 }
 .opt-gcell.wknd { background: var(--surface2); }
+.opt-grun { position: relative; }
+.opt-grun-duration {
+  flex: none;
+  text-align: center;
+  font-size: 9.5px;
+  line-height: 11px;
+}
+.opt-run-days { position: absolute; inset: 0; display: flex; }
+.opt-run-day { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.opt-run-day.grab { cursor: grab; touch-action: none; }
+.opt-run-day.mstart { border-left: 2px solid rgba(42, 120, 214, .35); }
+.opt-run-day.conf { box-shadow: inset 0 0 0 2px var(--bad); }
 .opt-gblk {
   flex: 1;
   min-height: 0;
@@ -733,7 +785,7 @@ table.opt-table tr.conflict td { background: var(--bad-bg); }
   white-space: nowrap;
 }
 .opt-gblk.state-clean {
-  background: repeating-linear-gradient(45deg, transparent 0 4px, var(--hatch) 4px 6px), var(--surface2);
+  background: var(--cleaning);
   color: var(--ink2);
 }
 .opt-gblk.state-idle {
@@ -754,9 +806,7 @@ table.opt-table tr.conflict td { background: var(--bad-bg); }
 }
 .opt-prodstrip > span {
   min-width: 2px;
-  background: rgba(255, 255, 255, 0.55);
 }
-.opt-prodstrip > span:nth-child(even) { background: rgba(255, 255, 255, 0.22); }
 .opt-phleft {
   display: flex;
   flex-wrap: wrap;
@@ -816,18 +866,13 @@ table.opt-table tr.conflict td { background: var(--bad-bg); }
   color: var(--muted);
 }
 .opt-seg.clean {
-  background: repeating-linear-gradient(45deg, transparent 0 4px, var(--hatch) 4px 6px), var(--surface2);
+  background: var(--cleaning);
   color: var(--ink2);
 }
 .opt-lanecap {
   font-size: 12px;
   color: var(--muted);
   margin-top: 4px;
-}
-.opt-paircap {
-  grid-column: 1 / -1;
-  margin-top: 0;
-  padding: 2px 0 6px;
 }
 
 /* ---- fulfillment ---- */

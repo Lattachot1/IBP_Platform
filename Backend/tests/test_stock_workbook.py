@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 import database
 import main
-from planning_data import products, stock_workbook, store
+from planning_data import products, stock_workbook, store, workflow
 
 client = TestClient(main.app)
 
@@ -35,6 +35,7 @@ def memory_mode(monkeypatch):
     """Memory mode: the market-level master, empty planning tables, and the
     catalog aliases folding the SAP codes into the combined product."""
     monkeypatch.setattr(database, "_conn_params", None)
+    monkeypatch.setattr(workflow, "_memory", {})
     monkeypatch.setattr(products, "_memory_store", products.MemoryProductStore(workbook_master()))
     monkeypatch.setattr(store, "_memory_store", store.MemoryPlanningStore())
     monkeypatch.setattr(stock_workbook, "codespec_aliases",
@@ -69,8 +70,8 @@ def test_parse_keeps_the_latest_day_per_product_in_tons():
     assert parsed.snapshot_date == datetime(2026, 11, 13).date()
     assert parsed.errors == []
     rows = {r.material_no: r.on_hand_tons for r in parsed.records}
-    # KG / 1000, summed: the ST and WS rows fold into the combined product
-    assert rows == {"400003-ST,WS": 120.0, "400003-NN": 23.1, "400003-HM": 7.0}
+    # Sum batches within the same full code only.
+    assert rows == {"400003-ST": 110.0, "400003-WS": 10.0, "400003-NN": 23.1, "400003-HM": 7.0}
     assert any("unknown product 999999-XY" in w.message for w in parsed.warnings)
 
 
@@ -94,12 +95,12 @@ def test_endpoint_imports_the_workbook_stock(monkeypatch, tmp_path):
 
     checked = client.post("/api/v1/imports/stock-workbook?dry_run=true").json()
     assert checked["kind"] == "stock-workbook"
-    assert checked["snapshot_date"] == "2026-11-13" and checked["records"] == 3
+    assert checked["snapshot_date"] == "2026-11-13" and checked["records"] == 4
     assert client.get("/api/v1/stock").json()["snapshot_date"] is None      # dry run kept nothing
 
     published = client.post("/api/v1/imports/stock-workbook").json()
-    assert (published["inserted"], published["replaced"]) == (3, 0)
+    assert (published["inserted"], published["replaced"]) == (4, 0)
     snapshot = client.get("/api/v1/stock").json()
     assert snapshot["snapshot_date"] == "2026-11-13"
     on_hand = {r["material_no"]: r["on_hand_tons"] for r in snapshot["rows"]}
-    assert on_hand["400003-ST,WS"] == 120.0
+    assert on_hand["400003-ST"] == 110.0 and on_hand["400003-WS"] == 10.0

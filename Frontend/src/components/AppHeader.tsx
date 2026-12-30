@@ -12,7 +12,7 @@ const NAV = [
   { href: '/planning-data', label: 'Planning Data', icon: Database },
 ];
 
-/** Shared app header: brand, the three pages and a live backend dot. */
+/** Shared app header with navigation and backend status. */
 export function AppHeader() {
   const pathname = usePathname();
   const [online, setOnline] = useState<boolean | null>(null);

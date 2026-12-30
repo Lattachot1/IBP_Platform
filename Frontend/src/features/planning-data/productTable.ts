@@ -28,16 +28,23 @@ export interface ProductFigures {
 }
 
 export function figuresOf(p: Product, views: PlanningFiguresSource): ProductFigures {
-  const base = views.stock?.rows.find((r) => r.material_no === p.material_no)?.on_hand_tons ?? null;
-  const adjust = views.stock?.adjustments.find((a) => a.material_no === p.material_no)?.adjust_tons ?? null;
+  const codes = [p.material_no, ...(p.codes ?? [])];
+  const base = views.stock?.rows.find(row => row.material_no === p.material_no)?.on_hand_tons ?? null;
+  const adjust = views.stock?.adjustments.find(row => row.material_no === p.material_no)?.adjust_tons ?? null;
   const onHand = adjust ?? base;
   const inQcTons = views.lots
-    .filter((l) => l.material_no === p.material_no && l.status === 'in_qc')
+    .filter((l) => codes.includes(l.material_no) && l.status === 'in_qc')
     .reduce((s, l) => s + l.tons, 0);
-  const open = views.orders.filter((o) => o.material_no === p.material_no && o.status === 'open');
+  const open = views.orders.filter(o => orderBelongsTo(p, o) && o.status === 'open');
   const openTons = open.reduce((s, o) => s + o.open_tons, 0);
   const nextDue = open.length ? open.map((o) => o.due_date).sort()[0] : null;
   return { base, adjust, onHand, inQcTons, openTons, nextDue };
+}
+
+export function orderBelongsTo(product: Product, order: SalesOrder) {
+  return order.product_key != null
+    ? order.product_key === product.material_no
+    : order.material_no === product.material_no || !!product.codes?.includes(order.material_no);
 }
 
 export type ProductSortColumn =
@@ -99,7 +106,8 @@ export function applyFilterSort(
   const shown = products.filter((p) => {
     if (controls.groupCode && p.group_code !== controls.groupCode) return false;
     if (!controls.showInactive && !p.is_active) return false;
-    if (query && !`${p.material_no} ${p.description}`.toLowerCase().includes(query)) return false;
+    if (query && ![p.material_no, p.description, ...(p.codes ?? [])]
+      .some(value => value.toLowerCase().includes(query))) return false;
     if (controls.belowMinOnly) {
       const onHand = figures.get(p.material_no)?.onHand ?? null;
       // a product without any stock figure is not known to be short

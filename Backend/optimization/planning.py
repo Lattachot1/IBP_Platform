@@ -364,17 +364,19 @@ def load_inputs(groups: List[str], start: date, horizon: int, qc_days: int,
 
     Raises planning_data.sql.StoreUnavailable when the database is down.
     """
-    from planning_data import products as product_master
-    from planning_data import store
+    from planning_data import store, workflow
 
     planning = store.get_store()
+    data, catalog, orders, missing = workflow.read_inputs()
+    if missing:
+        raise MonthlyDemandError(f"Complete {len(missing)} outstanding order mapping(s) in Planning Data.")
+    raw_stock = workflow.stock_at(data, planning.stock_snapshot(start), start)
+    snapshot = catalog.product_stock(raw_stock, data.get("product_stock_adjustments", {}))
     return build_inputs(
-        groups,
-        product_master.get_store().list(),
-        planning.stock_snapshot(start),
-        planning.qc_lots(),
-        planning.sales_orders(),
-        planning.forecasts(start.replace(day=1), start + timedelta(days=horizon)) if monthly_product_demand is None else [],
+        groups, [catalog.by_key[key] for key in catalog.codes], snapshot,
+        catalog.logical_lots(planning.qc_lots()), catalog.logical_orders(orders),
+        planning.forecasts(start.replace(day=1), start + timedelta(days=horizon))
+        if monthly_product_demand is None else [],
         start, horizon, qc_days, monthly_product_demand,
     )
 
