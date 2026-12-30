@@ -72,7 +72,7 @@ export function productLines(d: PlanDay, qcDays?: number, names?: Record<string,
 
 export function useOptimizePlan() {
   const [form, setForm] = useState<PlanForm>(BASE_FORM);
-  const demand = usePlanningDemand(form, setForm);
+  const demand = usePlanningDemand(form, setForm, true);
   // The bundled sample plan is on screen from the first paint; a real solve
   // (~6 s) waits for the planner to press Run optimization.
   const [data, setData] = useState<OptimizeResult | null>(SAMPLE_PLAN);

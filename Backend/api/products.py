@@ -12,6 +12,8 @@ import logging
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException
+from planning_data import workflow
+from planning_data.sql import WriteRejected
 
 from planning_data.products import (
     Product,
@@ -65,10 +67,25 @@ def handle_get_product(material_no: str) -> Product:
 def handle_create_product(req: ProductCreate) -> Product:
     _check_group(req.group_code)
     try:
-        return get_store().create(req)
+        with workflow.transaction(write=True, passthrough=(ProductExists,)) as (data, conn):
+            st = get_store()
+            rows = st.list()
+            catalog = workflow.Catalog(rows, data.get("codes", {}))
+            if req.material_no in catalog.by_key:
+                raise ProductExists(req.material_no)
+            if req.material_no in catalog.owner:
+                raise WriteRejected(f"{req.material_no} already belongs to another product")
+            specs = req.codes or [req.material_no]
+            codes = workflow.expand_code_specs(specs)
+            occupied = next((code for code in codes if code in catalog.owner or code in catalog.by_key), None)
+            if occupied:
+                raise WriteRejected(f"{occupied} already belongs to another product")
+            saved = st.create(req, conn)
+            data.setdefault("codes", {})[saved.material_no] = codes
+            data.setdefault("code_specs", {})[saved.material_no] = specs
+            return saved
     except ProductExists:
-        raise HTTPException(status_code=409,
-                            detail="Product %s already exists - change it with PATCH" % req.material_no)
+        raise HTTPException(status_code=409, detail=f"Product code {req.material_no} already exists")
     except StoreUnavailable:
         raise _unavailable("product NOT saved")
 

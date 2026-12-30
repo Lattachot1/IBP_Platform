@@ -22,7 +22,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import database
-from api import forecast, health, optimize, planning, products, scenarios
+from api import forecast, health, optimize, planning, products, scenarios, workflow
+from planning_data.sql import StoreUnavailable, WriteRejected
+from planning_data.workflow import initialize_code_lists
 
 logging.basicConfig(
     level=logging.INFO,
@@ -68,6 +70,17 @@ async def handle_validation_error(request: Request, exc: RequestValidationError)
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(_json_safe(exc.errors()))})
 
 
+@app.exception_handler(WriteRejected)
+async def rejected_workflow_edit(request: Request, exc: WriteRejected):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+@app.exception_handler(StoreUnavailable)
+async def unavailable_workflow(request: Request, exc: StoreUnavailable):
+    log.error("Planning store unavailable: %s", exc)
+    return JSONResponse(status_code=503, content={"detail": "Planning database unavailable"})
+
+
 @app.on_event("startup")
 def on_startup() -> None:
     log.info("==================================================")
@@ -79,6 +92,7 @@ def on_startup() -> None:
     # use even if it is down right now (requests answer 503 until it is
     # back); a broken configuration stops the startup here.
     database.connect_database()
+    initialize_code_lists()
 
     forecast.train_at_startup()
 
@@ -89,6 +103,7 @@ app.include_router(forecast.router)
 app.include_router(optimize.router)
 app.include_router(products.router)
 app.include_router(planning.router)
+app.include_router(workflow.router)
 
 
 if __name__ == "__main__":

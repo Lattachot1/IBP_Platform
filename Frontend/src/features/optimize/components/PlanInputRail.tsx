@@ -1,15 +1,18 @@
 import {
   MONTHS_MIN, MONTHS_MAX, TIME_LIMIT_MIN, TIME_LIMIT_MAX, OBJECTIVES,
-  monthHorizonDays, monthStartIso, planStartIso,
+  monthStartIso, planStartIso,
 } from '../planForm';
 import { clamp } from '@/lib/format';
 import type { OptimizePlan } from '../useOptimizePlan';
 import type { OptimizeResult } from '../types';
-import { DemandInputs } from './DemandInputs';
+import { DemandEditor } from './DemandInputs';
 
 // Left rail: every plan input plus the Run button
 export function PlanInputRail({ plan, data }: { plan: OptimizePlan; data: OptimizeResult }) {
-  const { form, solving, problem, unapplied, showProblem, run, patch, demand, setHoliday, removeHoliday, grades, objective, editing } = plan;
+  const { form, solving, problem, unapplied, showProblem, run, patch, demand, setHoliday, removeHoliday, grades, editing } = plan;
+  const start = planStartIso(form);
+  const end = new Date(monthStartIso(start, form.months));
+  end.setUTCDate(0);
   return (
     <aside className="opt-rail" aria-label="Plan parameters">
       <div className="opt-panel opt-runbar">
@@ -17,7 +20,7 @@ export function PlanInputRail({ plan, data }: { plan: OptimizePlan; data: Optimi
           className={'opt-runbtn' + (unapplied && !solving ? ' attn' : '')}
           type="button"
           onClick={() => run()}
-          disabled={solving || demand.invalid}
+          disabled={solving || demand.invalid || demand.loading || !!demand.error}
         >
           {solving ? 'Solving…' : unapplied ? 'Run optimization (inputs changed)' : 'Run optimization'}
         </button>
@@ -77,11 +80,11 @@ export function PlanInputRail({ plan, data }: { plan: OptimizePlan; data: Optimi
             ))}
           </select>
         </div>
-        <p className="opt-railnote">
-          Blank start date = next Monday · the plan runs through the last day of month{' '}
-          {monthStartIso(planStartIso(form), form.months - 1)} ({monthHorizonDays(planStartIso(form), form.months)} days,
-          e.g. 11/2026, 12/2026) · objective = fulfilled tons − {objective.penalty} × changeover days
-        </p>
+        {Number.isInteger(form.months) && form.months >= MONTHS_MIN && form.months <= MONTHS_MAX && Number.isFinite(end.getTime()) && (
+          <p className="opt-railnote">
+            {form.startDate ? 'Plan period' : 'From next Monday'} · {start} – {end.toISOString().slice(0, 10)}
+          </p>
+        )}
       </div>
 
       <div className="opt-panel">
@@ -136,7 +139,7 @@ export function PlanInputRail({ plan, data }: { plan: OptimizePlan; data: Optimi
 
       <div className="opt-panel">
         <h2 className="opt-ph">Demand (tons per product)</h2>
-        <DemandInputs plan={plan} />
+        <DemandEditor plan={plan} />
       </div>
 
       <div className="opt-panel">

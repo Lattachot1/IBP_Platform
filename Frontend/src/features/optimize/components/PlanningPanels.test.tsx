@@ -51,26 +51,29 @@ describe('planning panels', () => {
     render(<PlanningKpiStrip planning={planning} />);
     expect(screen.getByText('Orders on time').parentElement?.textContent).toContain('1 / 3');
     expect(screen.getByText(/1 late · 1 not covered/)).toBeTruthy();
-    expect(screen.getByText('2026-11-06')).toBeTruthy();
+    expect(screen.queryByText('Monthly demand short')).toBeNull();
+    expect(screen.queryByText('Stock snapshot')).toBeNull();
   });
 
   it('opens on the orders that are not on time and can show the rest', () => {
     render(<OrderStatusPanel planning={planning} />);
     const rows = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[0].textContent);
     expect(rows()).toEqual(['9100000002/10', '9100000003/20']);
+    expect(screen.getAllByRole('columnheader')).toHaveLength(6);
+    expect(screen.getByText('Late 2 days')).toBeTruthy();
     expect(screen.getByText('Not covered')).toBeTruthy();
     expect(screen.getAllByText('UBEPOL BR360B MOCK-A')).toHaveLength(2);    // product names, not codes
-    fireEvent.click(screen.getByRole('tab', { name: /All due in the horizon/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /In plan/ }));
     expect(rows()).toEqual(['9100000001/10', '9100000002/10', '9100000003/20']);
-    fireEvent.click(screen.getByRole('tab', { name: /Due after the horizon/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /After plan/ }));
     expect(rows()).toEqual(['9100000004/10']);
   });
 
   it('says so when every order is on time', () => {
     const allGood = { ...planning, orders: [planning.orders[0]] };
     render(<OrderStatusPanel planning={allGood} />);
-    expect(screen.getByRole('tab', { name: /All due in the horizon/ }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('tab', { name: /Not on time/ }));
+    expect(screen.getByRole('tab', { name: /In plan/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: /Needs attention/ }));
     expect(screen.getByText('Every order due in the horizon ships on time')).toBeTruthy();
   });
 
@@ -81,6 +84,23 @@ describe('planning panels', () => {
     expect(row.textContent).not.toContain('990401');
     expect(row.textContent).toContain('BR360B');
     expect(row.textContent).toContain('230');     // produced
+  });
+
+  it('sorts stock and combines product search with positive planned output', () => {
+    const product = planning.products[0];
+    const stockOnly = { ...product, material_no: '0002', description: 'Stock only', produced: [0], end_stock: 10 };
+    render(<StockProjectionPanel planning={{ ...planning, products: [stockOnly, product] }} grades={GRADES} />);
+    const names = () => screen.getAllByRole('row').slice(1).map(row => row.querySelector('.opt-gcode')?.textContent);
+    fireEvent.click(screen.getByRole('button', { name: 'End' }));
+    expect(names()).toEqual([product.description, stockOnly.description]);
+    fireEvent.click(screen.getByRole('button', { name: 'End' }));
+    expect(names()).toEqual([stockOnly.description, product.description]);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Produced in this plan/ }));
+    expect(names()).toEqual([product.description]);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '0002' } });
+    expect(screen.getByText('No matching products')).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Produced in this plan/ }));
+    expect(names()).toEqual([stockOnly.description]);
   });
 
   it('lists the forecast still to produce', () => {

@@ -42,10 +42,10 @@ export function ProductOrderPanel({ plan, view }: { plan: OptimizePlan; view: Op
           <thead>
             <tr>
               <th>Product</th>
-              {days.map((d, i) => (
+              {days.map((d) => (
                 <th key={d.iso} className={d.wknd ? 'wknd' : ''} title={`${d.date} · ${d.wd}${d.chg ? ' · changeover' : ''}`}>
-                  {i + 1}
-                  <span className="opt-ordwd">{d.wd.slice(0, 2)}</span>
+                  <time dateTime={d.iso}>{d.date}</time>
+                  <span className="opt-ordwd">{d.wd}</span>
                 </th>
               ))}
               <th className="opt-ordtot">Total</th>

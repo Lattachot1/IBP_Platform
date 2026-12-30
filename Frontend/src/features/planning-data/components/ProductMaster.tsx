@@ -5,7 +5,7 @@ import { describeFailure } from '@/lib/apiClient';
 import { formatNumber } from '@/lib/format';
 
 import { publishEngineForecast, publishSaleForecast } from '../api';
-import { applyFilterSort, figuresOf, nextSort } from '../productTable';
+import { applyFilterSort, figuresOf, nextSort, orderBelongsTo } from '../productTable';
 import type { ProductSort, ProductSortColumn } from '../productTable';
 import type { Product, ProductGroup, SalesOrder } from '../types';
 import { SalesOrderEditor } from './SalesOrderEditor';
@@ -129,11 +129,14 @@ function MiniTable({ caption, head, children, empty }: {
 
 /** The expanded row: this product's QC lots, sales orders and its group's forecast,
  * each in the order the planner reads them (earliest need first). */
-function DetailRow({ p, master, views }: { p: Product; master: ProductMasterState; views: PlanningViewsState }) {
+function DetailRow({ p, master, views, pipelineOrders }: {
+  p: Product; master: ProductMasterState; views: PlanningViewsState; pipelineOrders: boolean;
+}) {
   const [editingOrder, setEditingOrder] = useState<SalesOrder | null>(null);
-  const lots = [...views.lots.filter((l) => l.material_no === p.material_no)]
+  const codes = [p.material_no, ...(p.codes ?? [])];
+  const lots = views.lots.filter(l => codes.includes(l.material_no))
     .sort((a, b) => a.release_date.localeCompare(b.release_date) || a.lot_no.localeCompare(b.lot_no));
-  const orders = [...views.orders.filter((o) => o.material_no === p.material_no)]
+  const orders = views.orders.filter(o => orderBelongsTo(p, o))
     .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.order_no.localeCompare(b.order_no) || a.item_no - b.item_no);
   const forecasts = [...views.forecasts.filter((f) => f.group_code === p.group_code)]
     .sort((a, b) => a.forecast_month.localeCompare(b.forecast_month) || a.source.localeCompare(b.source));
@@ -144,12 +147,20 @@ function DetailRow({ p, master, views }: { p: Product; master: ProductMasterStat
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
           <div className="xl:col-span-2">
             <MiniTable caption="Sales orders" empty="No sales orders for this product" head={
-              <tr><th className={th}>Order / item</th><th className={th}>Ship to</th><th className={`${th} text-right`}>Ordered (t)</th><th className={`${th} text-right`}>Open (t)</th><th className={th}>Due</th><th className={th}>Status</th><th className={th}>Updated</th><th className={th}>Action</th></tr>
+              <tr><th className={th}>Order / item</th>
+                {p.codes && <><th className={th}>Source material</th><th className={th}>Matched code</th></>}
+                <th className={th}>Ship-to Code</th>{p.codes && <th className={th}>Ship-to Name</th>}
+                <th className={`${th} text-right`}>Ordered (t)</th><th className={`${th} text-right`}>Open (t)</th>
+                <th className={th}>{pipelineOrders ? 'Loading date' : 'Due'}</th><th className={th}>Status</th>
+                <th className={th}>Updated</th>{!pipelineOrders && <th className={th}>Action</th>}</tr>
             }>
               {orders.map((o) => (
                 <tr key={`${o.order_no}/${o.item_no}`}>
                   <td className={`${td} font-mono`}>{o.order_no}/{o.item_no}</td>
+                  {p.codes && <><td className={`${td} font-mono`}>{o.source_material_no ?? o.material_no}</td>
+                    <td className={`${td} font-mono`}>{o.material_no}</td></>}
                   <td className={`${td} font-mono`}>{o.ship_to ?? '—'}</td>
+                  {p.codes && <td className={td}>{o.customer || '—'}</td>}
                   <td className={`${td} text-right font-mono`}>{orderTons.format(o.tons)}</td>
                   <td className={`${td} text-right font-mono font-semibold`}>{orderTons.format(o.open_tons)}</td>
                   <td className={td}>{o.due_date}</td>
@@ -157,26 +168,28 @@ function DetailRow({ p, master, views }: { p: Product; master: ProductMasterStat
                   <td className={td} title={o.updated_at ?? undefined}>
                     {o.updated_at ? new Date(o.updated_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
                   </td>
-                  <td className={td}>
+                  {!pipelineOrders && <td className={td}>
                     <button type="button" className={`${button} border-slate-300 bg-white hover:bg-slate-50`}
                       aria-label={`Edit sales order ${o.order_no}/${o.item_no}`}
                       disabled={editingOrder !== null} onClick={() => setEditingOrder(o)}>
                       Edit
                     </button>
-                  </td>
+                  </td>}
                 </tr>
               ))}
             </MiniTable>
-            {editingOrder && (
+            {!pipelineOrders && editingOrder && (
               <SalesOrderEditor order={editingOrder} save={views.saveSalesOrder} close={() => setEditingOrder(null)} />
             )}
           </div>
           <MiniTable caption="QC lots" empty="No QC lots for this product" head={
-            <tr><th className={th}>Lot</th><th className={`${th} text-right`}>Tons</th><th className={th}>Produced</th><th className={th}>Release</th><th className={th}>Status</th></tr>
+            <tr><th className={th}>Lot</th>{p.codes && <th className={th}>Material code</th>}
+              <th className={`${th} text-right`}>Tons</th><th className={th}>Produced</th><th className={th}>Release</th><th className={th}>Status</th></tr>
           }>
             {lots.map((l) => (
               <tr key={l.lot_no}>
                 <td className={`${td} font-mono`}>{l.lot_no}</td>
+                {p.codes && <td className={`${td} font-mono`}>{l.material_no}</td>}
                 <td className={`${td} text-right font-mono`}>{formatNumber(l.tons)}</td>
                 <td className={td}>{l.produced_date}</td>
                 <td className={td}>{l.release_date}</td>
@@ -225,7 +238,9 @@ function SortableTh({ label, column, sort, onSort, right = false }: {
 
 // Product master: every SAP material with its group, minimum stock and the
 // planning inputs (stock, QC lots, open orders) that the plan is built from.
-export function ProductMaster({ master, views }: { master: ProductMasterState; views: PlanningViewsState }) {
+export function ProductMaster({ master, views, connected = false, pipelineOrders = false }: {
+  master: ProductMasterState; views: PlanningViewsState; connected?: boolean; pipelineOrders?: boolean;
+}) {
   const [groupFilter, setGroupFilter] = useState('');
   const [showInactive, setShowInactive] = useState(true);
   const [query, setQuery] = useState('');
@@ -337,12 +352,12 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
         <div>
           <div className="flex items-center gap-2">
             <Package className="w-5 h-5 text-blue-600" />
-            <h2 className="text-lg font-bold text-slate-800">Product Master</h2>
+            <h2 className="text-lg font-bold text-slate-800">{connected ? 'Product planning details' : 'Product Master'}</h2>
           </div>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+          {!connected && <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             {activeCount} active of {master.products.length} products · plant rules stay on the product group ·
             a product that is no longer sold is deactivated, never deleted
-          </p>
+          </p>}
           <p className="text-[11px] text-slate-400 mt-0.5">
             {views.loading
               ? 'Loading planning data…'
@@ -385,10 +400,10 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
             onClick={() => void master.refresh()} disabled={master.loading}>
             <RefreshCw className={`w-3.5 h-3.5 ${master.loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
-          <button className={`${button} bg-blue-600 border-blue-600 text-white hover:bg-blue-500 inline-flex items-center gap-1`}
+          {!connected && <button className={`${button} bg-blue-600 border-blue-600 text-white hover:bg-blue-500 inline-flex items-center gap-1`}
             onClick={() => setAdding(true)} disabled={adding || master.groups.length === 0}>
             <Plus className="w-3.5 h-3.5" /> Add product
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -415,7 +430,7 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
           <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
             <tr>
               <th className="py-3 px-3"><span className="sr-only">Details</span></th>
-              <SortableTh label="Material" column="material" sort={sort} onSort={sortOn} />
+              <SortableTh label={connected ? 'Material codes' : 'Material'} column="material" sort={sort} onSort={sortOn} />
               <SortableTh label="Description" column="description" sort={sort} onSort={sortOn} />
               <SortableTh label="Group" column="group" sort={sort} onSort={sortOn} />
               <SortableTh label="Min stock (t)" column="min_stock" sort={sort} onSort={sortOn} right />
@@ -449,7 +464,7 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
                           {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
                         </button>
                       </td>
-                      <td className="py-2.5 px-4 font-mono font-semibold">{p.material_no}</td>
+                      <td className="py-2.5 px-4 font-mono font-semibold">{p.codes?.join(' · ') ?? p.material_no}</td>
                       <td className="py-2.5 px-4">
                         {isEditing ? (
                           <input aria-label={`Description of ${p.material_no}`} className={`${input} w-full`} value={draft.description}
@@ -527,7 +542,7 @@ export function ProductMaster({ master, views }: { master: ProductMasterState; v
                         )}
                       </td>
                     </tr>
-                    {isExpanded && <DetailRow p={p} master={master} views={views} />}
+                    {isExpanded && <DetailRow p={p} master={master} views={views} pipelineOrders={pipelineOrders} />}
                   </Fragment>
                 );
               })

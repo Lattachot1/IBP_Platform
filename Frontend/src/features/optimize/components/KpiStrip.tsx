@@ -28,15 +28,10 @@ export function KpiStrip({ plan, view }: { plan: OptimizePlan; view: OptimizeRes
       </div>
       <div className="opt-tile">
         <div className="opt-lab">Fulfillment</div>
-        <div className="opt-val">{view.kpis.fulfillment_pct.toFixed(1)}<small>%</small></div>
-        <div className="opt-foot">Σ min(produced, demand) / Σ demand</div>
+        <div className="opt-val">
+          {view.kpis.fulfillment_pct.toFixed(1)}% <small>(Shortage {formatNumber(view.kpis.shortage_tons)} t)</small>
+        </div>
         {kpiDelta('fulfillment_pct', true, ' pp')}
-      </div>
-      <div className="opt-tile">
-        <div className="opt-lab">Shortage</div>
-        <div className="opt-val">{formatNumber(view.kpis.shortage_tons)} <small>t</small></div>
-        <div className="opt-foot">Σ max(demand − produced, 0) over all grades</div>
-        {kpiDelta('shortage_tons', false, ' t')}
       </div>
       <div className="opt-tile">
         <div className="opt-lab">Changeover days</div>

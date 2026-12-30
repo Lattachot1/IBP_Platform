@@ -3,7 +3,13 @@ import { CELL_W, LABEL_W, type OptimizePlan } from '../useOptimizePlan';
 import { CLEAN_DAYS, PAIRS, addCleaning, cleaningAt, pairOfReactor, removeCampaign, removeCleaning, resizeCampaign, setCampaignGrade, splitCampaign, swapCampaign } from '../manualPlan';
 import { dispOf, slotOf } from '../samplePlan';
 import { formatNumber } from '@/lib/format';
-import type { OptimizeResult, PlanDay } from '../types';
+import type { OptimizeResult, PairStatus, PlanDay } from '../types';
+
+function productColor(material: string) {
+  let hash = 0;
+  for (const char of material) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
+  return `hsl(${(hash % 360 * 137) % 360}, 68%, 43%)`;
+}
 
 // Daily Gantt (plant + RX1-RX4) incl. the hand-edit mode
 export function ProductionGantt({ plan, data, view }: { plan: OptimizePlan; data: OptimizeResult; view: OptimizeResult }) {
@@ -11,26 +17,58 @@ export function ProductionGantt({ plan, data, view }: { plan: OptimizePlan; data
   const [byProduct, setByProduct] = useState(false);
   const hasProducts = view.days.some((d) => (d.products?.length ?? 0) > 0);
 
-  function dayBlocks(d: PlanDay) {
-    return d.parts.map((p, k) => (
-      <div
-        key={p.grade + k}
-        className={'opt-gblk' + (d.parts.length > 1 ? ' half' : '')}
-        style={{
-          background: `var(--s${slotOf(p.grade)})`,
-          color: `var(--s${slotOf(p.grade)}i)`,
-        }}
-      >
-        {d.chg
-          ? `${dispOf(p.grade, data?.grades)}·${formatNumber(p.tons)}`
-          : (
-            <>
-              {dispOf(p.grade, data?.grades)}
-              <small>{formatNumber(p.tons)} t</small>
-            </>
-          )}
-      </div>
-    ));
+  function laneBlocks(days: PlanDay[], rid?: string, ghost = false) {
+    const pair = rid ? pairOfReactor(rid) : null;
+    const runs: { start: number; length: number; status: PairStatus; grade?: string; tons: number }[] = [];
+    days.forEach((day, i) => {
+      const reactor = rid ? day.reactors?.find(r => r.id === rid) : undefined;
+      let status = reactor?.status ?? 'prod';
+      if (manual && pair) {
+        if (cleaningAt(manual.draft, pair, i) >= 0) status = 'clean';
+        else if (status === 'clean') status = 'idle';
+      }
+      const parts = reactor?.parts ?? day.parts;
+      const grade = parts.length === 1 ? parts[0].grade : undefined;
+      const last = runs[runs.length - 1];
+      if (last && last.status === status && (status !== 'prod' || (grade && last.grade === grade))) {
+        last.length++;
+        if (status === 'prod') last.tons += parts[0].tons;
+      } else {
+        runs.push({ start: i, length: 1, status, grade, tons: parts[0]?.tons ?? 0 });
+      }
+    });
+
+    return runs.map(({ start, length, status, tons }) => {
+      const first = days[start];
+      const parts = first.reactors?.find(r => r.id === rid)?.parts ?? first.parts;
+      const duration = length === 1 ? '1 day' : `${length} days`;
+      const splitReactorBlock = Boolean(rid) && parts.length > 1;
+      return (
+        <div key={first.iso} className={'opt-gcell opt-grun' + (ghost ? ' ghost' : '')}
+          style={{ gridColumn: `span ${length}` }} onMouseLeave={() => setTip(null)}>
+          {status === 'prod' && splitReactorBlock && <small className="opt-grun-duration">{duration}</small>}
+          {status === 'prod' ? parts.map((part, k) => (
+            <div key={k} className={'opt-gblk' + (parts.length > 1 ? ' half' : '')}
+              style={{ background: `var(--s${slotOf(part.grade)})`, color: `var(--s${slotOf(part.grade)}i)` }}>
+              {dispOf(part.grade, data.grades)}
+              {!splitReactorBlock && <small>{rid ? duration : `${formatNumber(length > 1 ? tons : part.tons)} t`}</small>}
+            </div>
+          )) : <div className={'opt-gblk state-' + status}>{status === 'clean' ? 'Cleaning' : 'Standby'}</div>}
+          <div className="opt-run-days">
+            {days.slice(start, start + length).map((day, j) => {
+              const i = start + j;
+              const draggable = manual && pair && status === 'clean';
+              return <div key={day.iso} className={'opt-run-day' + (draggable ? ' grab' : '') +
+                (!ghost && conflictDays.has(i) ? ' conf' : '') + (day.iso.endsWith('-01') ? ' mstart' : '')}
+                onMouseMove={e => showTip(e, day, rid ? { id: rid, status } : undefined)}
+                onPointerDown={draggable ? e => onCleanDown(e, pair, i) : undefined}>
+                {!rid && !ghost && prodStrip(day)}
+              </div>;
+            })}
+          </div>
+        </div>
+      );
+    });
   }
 
   /** Thin strip under a day's blocks: how the day's output is shared over its products. */
@@ -39,7 +77,7 @@ export function ProductionGantt({ plan, data, view }: { plan: OptimizePlan; data
     return (
       <div className="opt-prodstrip" aria-hidden="true">
         {d.products.map((p) => (
-          <span key={p.material_no} style={{ flexGrow: Math.max(p.tons, 0.05) }} />
+          <span key={p.material_no} style={{ flexGrow: Math.max(p.tons, 0.05), backgroundColor: productColor(p.material_no) }} />
         ))}
       </div>
     );
@@ -49,7 +87,7 @@ export function ProductionGantt({ plan, data, view }: { plan: OptimizePlan; data
     <section className="opt-panel" aria-label="Daily production Gantt">
       <div className="opt-phrow">
         <div className="opt-phleft">
-          <h2 className="opt-ph">Daily production schedule — one row per reactor (Plant + RX1–RX4)</h2>
+          <h2 className="opt-ph">Production schedule</h2>
           {hasProducts && (
             <label className="opt-prodtoggle">
               <input
@@ -172,14 +210,7 @@ export function ProductionGantt({ plan, data, view }: { plan: OptimizePlan; data
           </span>
         ))}
         <span>
-          <i
-            className="opt-dot"
-            style={{
-              background:
-                'repeating-linear-gradient(45deg, transparent 0 3px, var(--hatch) 3px 5px), var(--surface2)',
-              border: '1px solid var(--line)',
-            }}
-          />
+          <i className="opt-dot" style={{ background: 'var(--cleaning)' }} />
           Cleaning
         </span>
         <span>
@@ -223,16 +254,7 @@ export function ProductionGantt({ plan, data, view }: { plan: OptimizePlan; data
               {/* ghost: the optimized plan this draft started from */}
               <div className="opt-grow opt-ghostrow" style={{ gridTemplateColumns: gridCols }}>
                 <div className="opt-glabel">Optimized</div>
-                {manual.base.days.map((d) => (
-                  <div
-                    key={'ghost-' + d.iso}
-                    className={'opt-gcell ghost' + (d.wknd ? ' wknd' : '')}
-                    onMouseMove={(e) => showTip(e, d)}
-                    onMouseLeave={() => setTip(null)}
-                  >
-                    <>{dayBlocks(d)}{prodStrip(d)}</>
-                  </div>
-                ))}
+                {laneBlocks(manual.base.days, undefined, true)}
               </div>
               {/* editable campaign blocks */}
               <div className="opt-grow opt-editrow" style={{ gridTemplateColumns: gridCols }}>
@@ -285,66 +307,25 @@ export function ProductionGantt({ plan, data, view }: { plan: OptimizePlan; data
 
           <div className="opt-grow" style={{ gridTemplateColumns: gridCols }}>
             <div className="opt-glabel">Plant</div>
-            {view.days.map((d, i) => (
-              <div
-                key={'plant-' + d.iso}
-                className={'opt-gcell' + (d.wknd ? ' wknd' : '') + (conflictDays.has(i) ? ' conf' : '') + (d.iso.endsWith('-01') ? ' mstart' : '')}
-                onMouseMove={(e) => showTip(e, d)}
-                onMouseLeave={() => setTip(null)}
-              >
-                <>{dayBlocks(d)}{prodStrip(d)}</>
-              </div>
-            ))}
+            {laneBlocks(view.days)}
             {['RX1', 'RX2', 'RX3', 'RX4'].map((rid) => (
               <Fragment key={rid}>
                 <div className="opt-glabel">{rid}</div>
-                {view.days.map((d, i) => {
-                  const reactor = d.reactors?.find((r) => r.id === rid);
-                  const pair = pairOfReactor(rid);
-                  let status = reactor?.status ?? 'prod';
-                  let draggable = false;
-                  if (manual) {
-                    // live preview of cleaning windows while dragging
-                    if (cleaningAt(manual.draft, pair, i) >= 0) {
-                      status = 'clean';
-                      draggable = true;
-                    } else if (status === 'clean') {
-                      status = 'idle';
-                    }
-                  }
-                  return (
-                    <div
-                      key={d.iso}
-                      className={'opt-gcell' + (d.wknd ? ' wknd' : '') + (conflictDays.has(i) ? ' conf' : '') + (draggable ? ' grab' : '') + (d.iso.endsWith('-01') ? ' mstart' : '')}
-                      onMouseMove={(e) => showTip(e, d, { id: rid, status })}
-                      onMouseLeave={() => setTip(null)}
-                      onPointerDown={draggable ? (e) => onCleanDown(e, pair, i) : undefined}
-                    >
-                      {status === 'prod'
-                        ? <>{dayBlocks(d)}{prodStrip(d)}</>
-                        : (
-                          <div className={'opt-gblk state-' + status}>
-                            {status === 'clean' ? 'Cleaning' : 'Standby'}
-                          </div>
-                        )}
-                    </div>
-                  );
-                })}
-                {(rid === 'RX2' || rid === 'RX4') && (
-                  <div className="opt-lanecap opt-paircap">
-                    {rid === 'RX2' ? view.pair_notes?.['RX1-2'] : view.pair_notes?.['RX3-4']}
-                  </div>
-                )}
+                {laneBlocks(view.days, rid)}
               </Fragment>
             ))}
           </div>
         </div>
       </div>
+      {PAIRS.map(pair => view.pair_notes?.[pair] && (
+        <p key={pair} className="opt-lanecap">{view.pair_notes[pair]}</p>
+      ))}
       <details className="opt-details">
         <summary>How to read this plan</summary>
         <p className="opt-gcap">
-          Plant row = plant-level grade for the day · RX1–RX4 rows = per-reactor status (producing / cleaning / standby) · two-tone block = changeover day (uses the special ceiling of that pair) · grey columns = Sat–Sun (production allowed, but no grade change) · with &quot;Product split&quot; on, the strip at the bottom of each block shows how the day&apos;s output is shared over its products (hover for names and tons)
-          {editing && ' · red outline = a plant rule is broken on that day (hover for the reason)'}
+          Plant blocks show output in tonnes. Reactor production blocks show duration in days.
+          Two colors mark a grade change. Gray columns mark weekends, when production can continue with the same grade.
+          {editing && ' A red outline marks a rule conflict.'}
         </p>
       </details>
     </section>

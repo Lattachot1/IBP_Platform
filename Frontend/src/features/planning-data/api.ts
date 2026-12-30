@@ -12,6 +12,7 @@ import type {
   ImportKind,
   ImportReport,
   NewProduct,
+  PlanningWorkflow,
   Product,
   ProductChange,
   ProductGroup,
@@ -25,6 +26,9 @@ import type {
 
 /** Imports can be large; give them more time than an ordinary call. */
 const IMPORT_TIMEOUT_MS = 120_000;
+
+export const PLANNING_WORKFLOW_PATH = '/api/v1/planning-workflow';
+export const getPlanningWorkflow = () => getJson<PlanningWorkflow>(PLANNING_WORKFLOW_PATH);
 
 export const listProducts = () => getJson<Product[]>('/api/v1/products');
 
@@ -76,12 +80,12 @@ export async function importCsv(kind: ImportKind, file: Blob | string, options: 
   }
 }
 
-export const getStock = () => getJson<StockSnapshot>('/api/v1/stock');
+export const getStock = (byProduct = false) => getJson<StockSnapshot>(`/api/v1/stock${byProduct ? '?by_product=true' : ''}`);
 
 /** Hand-enter one material's stock (PUT /api/v1/stock-adjustments/{material});
  * the plan uses it instead of the imported value; tons=null clears it again. */
-export const setStockAdjustment = (materialNo: string, tons: number | null) =>
-  putJson<StockAdjustment | null>(`/api/v1/stock-adjustments/${encodeURIComponent(materialNo)}`, { tons });
+export const setStockAdjustment = (materialNo: string, tons: number | null, byProduct = false) =>
+  putJson<StockAdjustment | null>(`/api/v1/stock-adjustments/${encodeURIComponent(materialNo)}${byProduct ? '?by_product=true' : ''}`, { tons });
 export const getQcLots = () => getJson<QcLot[]>('/api/v1/qc-lots');
 export const getSalesOrders = () => getJson<SalesOrder[]>('/api/v1/sales-orders');
 export const updateSalesOrder = (orderNo: string, itemNo: number, change: SalesOrderChange) =>

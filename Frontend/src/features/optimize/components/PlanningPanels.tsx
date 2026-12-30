@@ -28,27 +28,12 @@ export function PlanningKpiStrip({ planning }: { planning: PlanningSection }) {
         <div className={'opt-val' + (notOnTime ? ' bad' : '')}>
           {k.orders_on_time}<small> / {k.orders_in_horizon}</small>
         </div>
-        <div className="opt-foot">{k.on_time_pct.toFixed(1)}% of orders · {k.on_time_tons_pct.toFixed(1)}% of tons</div>
-      </div>
-      <div className="opt-tile">
-        <div className="opt-lab">Late</div>
-        <div className="opt-val">{formatNumber(k.late_ton_days)} <small>ton-days</small></div>
         <div className="opt-foot">{k.orders_late} late · {k.orders_not_covered} not covered in the horizon</div>
       </div>
       <div className="opt-tile">
         <div className="opt-lab">Below minimum stock</div>
         <div className="opt-val">{formatNumber(k.below_min_ton_days)} <small>ton-days</small></div>
         <div className="opt-foot">Σ tons under the minimum × days</div>
-      </div>
-      <div className="opt-tile">
-        <div className="opt-lab">Monthly demand short</div>
-        <div className="opt-val">{formatNumber(k.forecast_short_tons)} <small>t</small></div>
-        <div className="opt-foot">demand above orders short at month end</div>
-      </div>
-      <div className="opt-tile">
-        <div className="opt-lab">Stock snapshot</div>
-        <div className="opt-val mono" style={{ fontSize: 18 }}>{planning.snapshot_date ?? 'none'}</div>
-        <div className="opt-foot">output reaches stock {planning.qc_days} days after production (QC)</div>
       </div>
     </div>
   );
@@ -63,14 +48,14 @@ export function OrderStatusPanel({ planning }: { planning: PlanningSection }) {
   const rows =
     filter === 'problems' ? problems : planning.orders.filter((o) => (filter === 'horizon' ? o.in_horizon : !o.in_horizon));
   const filters: { id: OrderFilter; label: string; count: number }[] = [
-    { id: 'problems', label: 'Not on time', count: problems.length },
-    { id: 'horizon', label: 'All due in the horizon', count: planning.orders.filter((o) => o.in_horizon).length },
-    { id: 'after', label: 'Due after the horizon', count: planning.orders.filter((o) => !o.in_horizon).length },
+    { id: 'problems', label: 'Needs attention', count: problems.length },
+    { id: 'horizon', label: 'In plan', count: planning.orders.filter((o) => o.in_horizon).length },
+    { id: 'after', label: 'After plan', count: planning.orders.filter((o) => !o.in_horizon).length },
   ];
 
   return (
     <section className="opt-panel" aria-label="Order status">
-      <h2 className="opt-ph">Sales orders — when each one can ship</h2>
+      <h2 className="opt-ph">Sales orders</h2>
       <div className="opt-segs" role="tablist">
         {filters.map((f) => (
           <button key={f.id} type="button" role="tab" aria-selected={filter === f.id}
@@ -85,16 +70,15 @@ export function OrderStatusPanel({ planning }: { planning: PlanningSection }) {
             <tr>
               <th>Order / item</th>
               <th>Product</th>
-              <th className="num">Open (t)</th>
-              <th>Due</th>
-              <th>Ready</th>
-              <th className="num">Days late</th>
+              <th className="num">Qty (t)</th>
+              <th>Loading date</th>
+              <th>Ready date</th>
               <th>Status</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={7} className="opt-empty">{filter === 'problems' ? 'Every order due in the horizon ships on time' : 'No orders'}</td></tr>
+              <tr><td colSpan={6} className="opt-empty">{filter === 'problems' ? 'Every order due in the horizon ships on time' : 'No orders'}</td></tr>
             ) : (
               rows.map((o) => (
                 <tr key={`${o.order_no}/${o.item_no}`}>
@@ -103,18 +87,16 @@ export function OrderStatusPanel({ planning }: { planning: PlanningSection }) {
                   <td className="mono num">{formatNumber(o.open_tons)}</td>
                   <td className="mono">{o.due_date}</td>
                   <td className="mono">{o.ready_date ?? '—'}</td>
-                  <td className="mono num">{o.late_days ?? '—'}</td>
-                  <td><span className={`opt-chip order-${o.status}`}>{STATUS_LABEL[o.status]}</span></td>
+                  <td><span className={`opt-chip order-${o.status}`}>
+                    {STATUS_LABEL[o.status]}
+                    {o.status === 'late' && o.late_days != null && ` ${o.late_days} ${o.late_days === 1 ? 'day' : 'days'}`}
+                  </span></td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
       </div>
-      <p className="opt-railnote">
-        Ready = first day the product&apos;s stock (snapshot + lots leaving QC + planned output after QC) covers the order,
-        serving orders of the same product in due-date order.
-      </p>
     </section>
   );
 }
@@ -139,26 +121,62 @@ export function StockSpark({ product, color }: { product: PlannedProduct; color:
   );
 }
 
+type StockColumn = 'description' | 'start_stock' | 'end_stock' | 'min_stock' | 'days_below_min' | 'producedTotal' | 'shippedTotal';
+
 export function StockProjectionPanel({ planning, grades }: { planning: PlanningSection; grades: GradeMeta[] }) {
+  const [query, setQuery] = useState('');
+  const [producedOnly, setProducedOnly] = useState(false);
+  const [sort, setSort] = useState<{ column: StockColumn; ascending: boolean } | null>(null);
+  const search = query.trim().toLowerCase();
+  const rows = planning.products.map(p => ({
+    ...p,
+    producedTotal: p.produced.reduce((a, b) => a + b, 0),
+    shippedTotal: p.shipped.reduce((a, b) => a + b, 0),
+  })).filter(p => (!producedOnly || p.producedTotal > 0) &&
+    [p.description, p.material_no, p.group].some(value => value.toLowerCase().includes(search)));
+  if (sort) {
+    rows.sort((a, b) => {
+      const order = sort.column === 'description'
+        ? a.description.localeCompare(b.description)
+        : a[sort.column] - b[sort.column];
+      return sort.ascending ? order : -order;
+    });
+  }
+  function heading(column: StockColumn, label: string) {
+    const active = sort?.column === column;
+    return <th scope="col" className={column === 'description' ? '' : 'num'}
+      aria-sort={active ? (sort.ascending ? 'ascending' : 'descending') : undefined}>
+      <button type="button" onClick={() => setSort({ column, ascending: active ? !sort.ascending : column === 'description' })}>
+        {label} <span aria-hidden="true">{active ? (sort.ascending ? '↑' : '↓') : '↕'}</span>
+      </button>
+    </th>;
+  }
   return (
     <section className="opt-panel" aria-label="Projected stock per product">
       <h2 className="opt-ph">Projected stock per product (available after shipments)</h2>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <input type="search" aria-label="Search products" placeholder="Search name, code or grade"
+          className="rounded border px-3 py-1.5" value={query} onChange={e => setQuery(e.target.value)} />
+        <label className="flex items-center gap-2"><input type="checkbox" checked={producedOnly}
+          onChange={e => setProducedOnly(e.target.checked)} />Produced in this plan only</label>
+      </div>
       <div className="opt-twrap">
         <table className="opt-table">
           <thead>
             <tr>
-              <th>Product</th>
-              <th className="num">Start</th>
+              {heading('description', 'Product')}
+              {heading('start_stock', 'Start')}
               <th>Day by day (dashed = minimum)</th>
-              <th className="num">End</th>
-              <th className="num">Min</th>
-              <th className="num">Days below min</th>
-              <th className="num">Produced</th>
-              <th className="num">Shipped</th>
+              {heading('end_stock', 'End')}
+              {heading('min_stock', 'Min')}
+              {heading('days_below_min', 'Days below min')}
+              {heading('producedTotal', 'Produced')}
+              {heading('shippedTotal', 'Shipped')}
             </tr>
           </thead>
           <tbody>
-            {planning.products.map((p) => {
+            {!rows.length && <tr><td colSpan={8} className="opt-empty">No matching products</td></tr>}
+            {rows.map((p) => {
               const slot = slotOf(grades, p.group);
               return (
                 <tr key={p.material_no}>
@@ -174,8 +192,8 @@ export function StockProjectionPanel({ planning, grades }: { planning: PlanningS
                   <td className={'mono num' + (p.end_stock < 0 ? ' opt-short' : '')}>{formatNumber(p.end_stock)}</td>
                   <td className="mono num">{formatNumber(p.min_stock)}</td>
                   <td className={'mono num' + (p.days_below_min ? ' opt-short' : '')}>{p.days_below_min}</td>
-                  <td className="mono num">{formatNumber(p.produced.reduce((a, b) => a + b, 0))}</td>
-                  <td className="mono num">{formatNumber(Math.round(p.shipped.reduce((a, b) => a + b, 0)))}</td>
+                  <td className="mono num">{formatNumber(p.producedTotal)}</td>
+                  <td className="mono num">{formatNumber(Math.round(p.shippedTotal))}</td>
                 </tr>
               );
             })}

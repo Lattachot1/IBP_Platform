@@ -202,11 +202,14 @@ class FakeCursor:
         return False
 
     def execute(self, sql, params=None):
+        self.sql = sql
         self.conn.executed.append((sql, params))
-        if self.conn.error is not None:
+        if self.conn.error is not None and sql.startswith("INSERT"):
             raise self.conn.error
 
     def fetchone(self):
+        if "SELECT Payload FROM dbo.PlanningWorkflow" in self.sql:
+            return ("{}",)
         return self.conn.rows[0] if self.conn.rows else None
 
     def fetchall(self):

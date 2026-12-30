@@ -13,6 +13,7 @@ Store selection follows the scenario store:
 """
 
 import csv
+from contextlib import nullcontext
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 import database
 from optimization.engine import plant_groups
+from planning_data.workflow import CodeSpec
 from planning_data.sql import (  # noqa: F401 - StoreUnavailable is re-exported
     DUPLICATE_KEY_ERRORS,
     StoreUnavailable,
@@ -67,6 +69,7 @@ class ProductCreate(BaseModel):
 
     # the comma allows a combined market spec ('400003-ST,WS') as one product
     material_no: str = Field(min_length=1, max_length=40, pattern=r"^[A-Za-z0-9._,-]+$")
+    codes: Optional[list[CodeSpec]] = Field(default=None, min_length=1)
     description: str = Field(min_length=1, max_length=100)
     group_code: str = Field(min_length=1, max_length=20)
     min_stock_tons: float = Field(default=0.0, ge=0, le=MAX_TONS, allow_inf_nan=False)
@@ -146,7 +149,7 @@ class MemoryProductStore:
             raise ProductNotFound(material_no)
         return product
 
-    def create(self, new: ProductCreate) -> Product:
+    def create(self, new: ProductCreate, conn=None) -> Product:
         product = Product(**new.model_dump(), updated_at=_now())
         product.min_stock_tons = round(product.min_stock_tons, 3)
         with self._lock:
@@ -229,8 +232,8 @@ class SqlProductStore:
             raise ProductNotFound(material_no)
         return _from_row(row)
 
-    def create(self, new: ProductCreate) -> Product:
-        with _connection() as conn, conn.cursor(as_dict=True) as cursor:
+    def create(self, new: ProductCreate, conn=None) -> Product:
+        with (_connection() if conn is None else nullcontext(conn)) as db, db.cursor(as_dict=True) as cursor:
             try:
                 cursor.execute(_INSERT_SQL, (
                     new.material_no, new.description, new.group_code,
@@ -241,7 +244,8 @@ class SqlProductStore:
                     raise ProductExists(new.material_no) from exc
                 raise
             row = cursor.fetchone()
-            conn.commit()
+            if conn is None:
+                db.commit()
         return _from_row(row)
 
     def update(self, material_no: str, change: ProductUpdate) -> Product:

@@ -9,6 +9,8 @@ interface ProductDemandCell {
   ordered_tons: number;
   group_ordered_tons: number;
   forecast_share: number;
+  version?: number;
+  saved_tons?: number | null;
 }
 
 interface DemandProduct {
@@ -41,7 +43,7 @@ export async function makeScenarioDemand({ form, gradeDemand }: DemoScenario): P
   return { ...form, monthlyDemand };
 }
 
-export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateAction<PlanForm>>) {
+export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateAction<PlanForm>>, restore = false) {
   const months = demandMonths(form);
   const [first] = months;
   const count = months.length;
@@ -59,16 +61,20 @@ export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateActi
       const products = await fetchProducts(first, count);
       if (seq !== latest.current) return;
       setSnapshot({ scope, products });
-      if (fill) {
+      if (fill || restore) {
         setForm((previous) => {
           const previousMonths = demandMonths(previous);
           if (previousMonths[0] !== first || previousMonths.length !== count) return previous;
           const monthlyDemand = { ...previous.monthlyDemand };
-          for (const month of previousMonths) monthlyDemand[month] = {};
+          const selected = previousMonths.filter(month => fill || !(month in monthlyDemand));
+          if (!selected.length) return previous;
+          for (const month of selected) monthlyDemand[month] = {};
           for (const product of products) {
             for (const cell of product.months) {
-              if (cell.tons !== null && cell.tons > cell.ordered_tons) {
-                monthlyDemand[cell.month][product.material_no] = String(cell.tons);
+              if (!selected.includes(cell.month) || !product.is_active) continue;
+              const tons = fill ? cell.tons : cell.saved_tons;
+              if (tons != null && (!fill || tons > cell.ordered_tons)) {
+                monthlyDemand[cell.month][product.material_no] = String(tons);
               }
             }
           }
@@ -80,7 +86,7 @@ export function usePlanningDemand(form: PlanForm, setForm: Dispatch<SetStateActi
     } finally {
       if (seq === latest.current) setLoading(false);
     }
-  }, [first, count, scope, setForm]);
+  }, [first, count, scope, setForm, restore]);
 
   useEffect(() => {
     void load();
