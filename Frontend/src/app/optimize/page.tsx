@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Printer, Save } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, FlaskConical, Printer, Save } from 'lucide-react';
 
 import { PageShell } from '@/components/PageShell';
 import { Tabs } from '@/components/ui/Tabs';
@@ -27,6 +28,9 @@ import { addDays } from '@/lib/dates';
 import { formatDay, formatMonth } from '@/lib/format';
 
 import './optimize.css';
+
+/** The newest design of this page, to try on the same plan; it leads on to the earlier ones. */
+const LAB = '/optimize/lab/FC8';
 
 type DetailTab = 'orders' | 'stock' | 'demand' | 'output' | 'rules';
 
@@ -85,6 +89,7 @@ export default function PlanPage() {
           {previous && !solving && (
             <button type="button" className="btn" onClick={session.backToPrevious}><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to the plan before</button>
           )}
+          <Link href={LAB} className="btn" title="Try the new design of this page"><FlaskConical className="h-4 w-4" aria-hidden="true" />Production plan lab</Link>
           <SavedPlansMenu openId={origin?.saved?.plan_id ?? null} unsaved={unsaved} onOpen={session.openSaved} />
           {plan && <button type="button" className="btn" onClick={() => window.print()} aria-label="Print" title="Print"><Printer className="h-4 w-4" aria-hidden="true" /></button>}
           {plan && (

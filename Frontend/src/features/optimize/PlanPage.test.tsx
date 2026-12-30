@@ -7,6 +7,7 @@ import { base, fakeBackend, openPage, savedPlan } from '@/features/plans/testApp
 import { order, planResult } from '@/features/plans/testPlans';
 import { addDays } from '@/lib/dates';
 
+import { VERSIONS } from './lab/tree';
 import type { Draft } from './manualPlan';
 import type { CheckItem, OptimizeResult } from './types';
 
@@ -293,4 +294,10 @@ describe('Production plan', () => {
     await tab(/^Output by day/);
     expect(within(region('Output per product and day')).getByRole('row', { name: /^All products/ }).textContent).toContain('2,250');
   });
+});
+
+it('leads to the newest design in the lab', async () => {
+  await open();
+  const newest = VERSIONS.find((version) => version.status === 'final')!;
+  expect(screen.getByRole('link', { name: 'Production plan lab' }).getAttribute('href')).toBe(`/optimize/lab/${newest.id}`);
 });
